@@ -17,6 +17,12 @@ const texturesB64 = {
   deadpan: b64Img('/workspace/cat-sim-demo/textures_v2/face_deadpan_256.jpg'),
   smirk:   b64Img('/workspace/cat-sim-demo/textures_v2/face_smirk_256.jpg'),
   shocked: b64Img('/workspace/cat-sim-demo/textures_v2/face_shocked_256.jpg'),
+  crying:  b64Img('/workspace/cat-sim-demo/textures_v2/face_crying_256.jpg'),
+  derp:    b64Img('/workspace/cat-sim-demo/textures_v2/face_derp_256.jpg'),
+  sleepy:  b64Img('/workspace/cat-sim-demo/textures_v2/face_sleepy_256.jpg'),
+  catnip_high: b64Img('/workspace/cat-sim-demo/textures_v2/face_catnip_high_256.jpg'),
+  love:    b64Img('/workspace/cat-sim-demo/textures_v2/face_love_256.jpg'),
+  sweat:   b64Img('/workspace/cat-sim-demo/textures_v2/face_sweat_256.jpg'),
   fur:     b64Img('/workspace/cat-sim-demo/textures_v2/fur_sand_128.jpg'),
 };
 
@@ -105,7 +111,15 @@ const html = `<!DOCTYPE html>
     font-size: 12px; font-weight: 700; color: #ffd47a;
     letter-spacing: 0.6px;
     text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+    cursor: pointer;
+    user-select: none;
+    transition: box-shadow 0.18s ease, border-color 0.18s ease, transform 0.12s ease;
   }
+  .expr-badge:hover {
+    border-color: rgba(255, 214, 130, 0.85);
+    box-shadow: 0 0 14px rgba(255, 196, 96, 0.55), 0 4px 14px rgba(0,0,0,0.42);
+  }
+  .expr-badge:active { transform: scale(0.96); }
   .mute-btn {
     background: rgba(26, 16, 11, 0.68);
     backdrop-filter: blur(10px);
@@ -273,7 +287,7 @@ const html = `<!DOCTYPE html>
       </div>
       <div class="hud-right">
         <button class="trick-btn" id="trickBtn" title="让猫表演小动作">🤸 后空翻</button>
-        <div class="expr-badge" id="exprBadge">嫌弃眯眼</div>
+        <div class="expr-badge" id="exprBadge" title="点击切换表情" role="button">死鱼眼</div>
         <button class="mute-btn" id="bgmBtn" title="切换圣诞音乐">🎵</button>
         <button class="mute-btn" id="muteBtn" title="开关声音">🔊</button>
       </div>

@@ -22,12 +22,55 @@
 
   const EXPR_META = {
     squint:  { cn: '嫌弃眯眼', wave: 'sawtooth', baseFreq: 215, jitter: 26, rate: 56, filter: 1500 },
-    yell:    { cn: '暴躁大叫', wave: 'square',   baseFreq: 395, jitter: 75, rate: 36, filter: 2400 },
+    yell:    { cn: '暴躁咆哮', wave: 'square',   baseFreq: 395, jitter: 75, rate: 36, filter: 2400 },
     bliss:   { cn: '吃爽升天', wave: 'sine',     baseFreq: 290, jitter: 55, rate: 70, filter: 1800 },
     deadpan: { cn: '死鱼眼',   wave: 'triangle', baseFreq: 155, jitter: 10, rate: 64, filter: 950  },
-    smirk:   { cn: '邪魅坏笑', wave: 'sawtooth', baseFreq: 265, jitter: 48, rate: 48, filter: 1750 },
+    smirk:   { cn: '邪魅歪嘴', wave: 'sawtooth', baseFreq: 265, jitter: 48, rate: 48, filter: 1750 },
     shocked: { cn: '瞳孔地震', wave: 'square',   baseFreq: 460, jitter: 95, rate: 40, filter: 2600 },
+    crying:  { cn: '委屈破防', wave: 'sine',     baseFreq: 240, jitter: 30, rate: 62, filter: 1400 },
+    derp:    { cn: '斗鸡眼吐舌', wave: 'triangle', baseFreq: 310, jitter: 70, rate: 58, filter: 1900 },
+    sleepy:  { cn: '困成狗',   wave: 'sine',     baseFreq: 140, jitter: 12, rate: 78, filter: 900  },
+    catnip_high: { cn: '薄荷飞升', wave: 'sine', baseFreq: 340, jitter: 80, rate: 66, filter: 2100 },
+    love:    { cn: '心动星星眼', wave: 'sine',   baseFreq: 320, jitter: 40, rate: 68, filter: 2000 },
+    sweat:   { cn: '流汗无语', wave: 'triangle', baseFreq: 180, jitter: 18, rate: 60, filter: 1100 },
   };
+  const EXPR_CYCLE = ['deadpan', 'squint', 'yell', 'bliss', 'smirk', 'shocked', 'crying', 'derp', 'sleepy', 'catnip_high', 'love', 'sweat'];
+  const POOL_EXPR = {
+    snack_catnip: ['catnip_high', 'catnip_high', 'love'],
+    snack_churu: ['love', 'bliss', 'love'],
+    snack_tuna: ['bliss', 'love', 'bliss'],
+    snack_freeze: ['bliss', 'smirk', 'love'],
+    snack_fish: ['squint', 'sweat', 'squint'],
+    snack_tea: ['sweat', 'squint', 'smirk'],
+    overfed: ['sleepy', 'sweat', 'sleepy'],
+    hungry: ['crying', 'crying', 'sleepy'],
+    wand_fast: ['yell', 'sweat', 'squint'],
+    laser_rage: ['yell', 'sweat', 'squint'],
+    pet_annoyed: ['yell', 'squint', 'sweat'],
+    ball_flood: ['shocked', 'sweat', 'yell'],
+    roach_flood: ['shocked', 'yell', 'sweat'],
+    pet_good: ['bliss', 'love', 'bliss'],
+    wand_normal: ['squint', 'deadpan', 'smirk', 'sweat'],
+    laser_chase: ['smirk', 'derp', 'shocked', 'squint'],
+    crinkle_ball: ['smirk', 'derp', 'shocked', 'bliss'],
+    fake_roach: ['shocked', 'squint', 'yell', 'sweat'],
+    prop_box: ['smirk', 'derp', 'bliss'],
+    prop_tv: ['shocked', 'deadpan', 'sweat'],
+    prop_tree: ['bliss', 'love', 'smirk'],
+    prop_bag: ['shocked', 'derp', 'sweat'],
+    prop_bowl: ['bliss', 'love', 'sleepy'],
+    idle_neutral: ['deadpan', 'squint', 'sleepy', 'sweat', 'smirk', 'derp'],
+    idle_happy: ['bliss', 'love', 'smirk', 'derp'],
+    idle_grumpy: ['squint', 'sweat', 'deadpan', 'yell'],
+  };
+  function pickFrom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+  function situationalExpr(cat, lineExpr, overrideExpr) {
+    if (overrideExpr && faceTextures[overrideExpr] && !POOL_EXPR[cat]) return overrideExpr;
+    if (cat === 'prop_lamp') return state.lampOn ? pickFrom(['squint', 'sweat', 'smirk']) : 'sleepy';
+    const pal = POOL_EXPR[cat];
+    if (pal) return pickFrom(pal);
+    return lineExpr;
+  }
 
   // ========================
   // 1. STATE & SHUFFLE BAGS
@@ -307,7 +350,7 @@
   // 4. EMBEDDED YAJU SENPAI CAT FACE & FUR TEXTURES (100% PRESERVED)
   // ========================
   const faceTextures = {};
-  const exprKeys = ['squint', 'yell', 'bliss', 'deadpan', 'smirk', 'shocked'];
+  const exprKeys = ['squint', 'yell', 'bliss', 'deadpan', 'smirk', 'shocked', 'crying', 'derp', 'sleepy', 'catnip_high', 'love', 'sweat'];
 
   function loadDataTex(dataUrl) {
     const img = new Image();
@@ -1385,14 +1428,127 @@
   const subTextEl = document.getElementById('subText');
   const muteBtnEl = document.getElementById('muteBtn');
 
-  function setExpression(exprKey) {
+  const moodSprites = [];
+  const moodTexCache = {};
+  const MOOD_ICON = {
+    yell: '💢', sweat: '💦', love: '💖', bliss: '✨', sleepy: '💤',
+    shocked: '❓', crying: '💧', catnip_high: '✨', derp: '❓', smirk: '✨',
+  };
+  function moodTexture(icon) {
+    if (moodTexCache[icon]) return moodTexCache[icon];
+    const c = document.createElement('canvas');
+    c.width = 128; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (icon === '💢') {
+      ctx.strokeStyle = '#e23a3a';
+      ctx.lineWidth = 9;
+      const cx = 64, cy = 64;
+      for (const ang of [0.6, 2.2, 3.8, 5.4]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * 16, cy + Math.sin(ang) * 16);
+        ctx.quadraticCurveTo(cx + Math.cos(ang + 0.5) * 34, cy + Math.sin(ang + 0.5) * 34, cx + Math.cos(ang) * 50, cy + Math.sin(ang) * 50);
+        ctx.stroke();
+      }
+    } else if (icon === '💦' || icon === '💧') {
+      const drops = icon === '💦' ? [[46, 70, 1], [78, 52, 0.78], [86, 86, 0.62]] : [[64, 68, 1.15]];
+      for (const [x, y, s] of drops) {
+        ctx.fillStyle = icon === '💦' ? '#6ec4f2' : '#7eb6ea';
+        ctx.beginPath();
+        ctx.moveTo(x, y - 28 * s);
+        ctx.bezierCurveTo(x + 20 * s, y - 4 * s, x + 18 * s, y + 22 * s, x, y + 24 * s);
+        ctx.bezierCurveTo(x - 18 * s, y + 22 * s, x - 20 * s, y - 4 * s, x, y - 28 * s);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.75)';
+        ctx.beginPath();
+        ctx.ellipse(x - 6 * s, y + 2 * s, 4 * s, 6 * s, -0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (icon === '💖') {
+      ctx.fillStyle = '#ff5d8f';
+      ctx.beginPath();
+      ctx.moveTo(64, 104);
+      ctx.bezierCurveTo(18, 72, 16, 36, 42, 30);
+      ctx.bezierCurveTo(56, 26, 64, 40, 64, 48);
+      ctx.bezierCurveTo(64, 40, 72, 26, 86, 30);
+      ctx.bezierCurveTo(112, 36, 110, 72, 64, 104);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      ctx.beginPath();
+      ctx.ellipse(46, 48, 7, 5, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (icon === '✨') {
+      const star = (cx, cy, r, col) => {
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const a = -Math.PI / 2 + i * Math.PI / 4;
+          const rr = i % 2 === 0 ? r : r * 0.38;
+          const x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.fill();
+      };
+      star(58, 66, 40, '#ffd45a');
+      star(96, 34, 16, '#fff1b0');
+      star(30, 96, 12, '#ffe08a');
+    } else if (icon === '💤') {
+      ctx.fillStyle = '#d7ecff';
+      ctx.strokeStyle = '#7aa7d6';
+      ctx.lineWidth = 3;
+      ctx.font = 'bold 54px sans-serif';
+      ctx.fillText('Z', 28, 78);
+      ctx.font = 'bold 38px sans-serif';
+      ctx.fillText('Z', 68, 52);
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillText('Z', 92, 32);
+    } else if (icon === '❓') {
+      ctx.fillStyle = '#ffe08a';
+      ctx.font = 'bold 92px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', 64, 68);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    moodTexCache[icon] = tex;
+    return tex;
+  }
+  function spawnMoodIcon(exprKey) {
+    const icon = MOOD_ICON[exprKey];
+    if (!icon) return;
+    for (let i = moodSprites.length - 1; i >= 0; i--) {
+      scene.remove(moodSprites[i].spr);
+      moodSprites[i].spr.material.dispose();
+      moodSprites.splice(i, 1);
+    }
+    const mat = new THREE.SpriteMaterial({ map: moodTexture(icon), transparent: true, depthWrite: false, depthTest: false });
+    const spr = new THREE.Sprite(mat);
+    spr.scale.set(0.52, 0.52, 1);
+    spr.renderOrder = 20;
+    const hw = new THREE.Vector3();
+    headGroup.getWorldPosition(hw);
+    spr.position.copy(hw).add(new THREE.Vector3(0.42 + Math.random() * 0.12, 0.46, 0.28));
+    scene.add(spr);
+    moodSprites.push({ spr, life: 1.45, max: 1.45, vy: 0.36 });
+  }
+
+  function setExpression(exprKey, opts = {}) {
     if (!faceTextures[exprKey]) return;
+    const changed = state.expr !== exprKey;
     state.expr = exprKey;
     faceMat.map = faceTextures[exprKey];
     faceMat.emissiveMap = faceTextures[exprKey];
     faceMat.needsUpdate = true;
-    state.headPop = 1.0;
-    exprBadgeEl.textContent = EXPR_META[exprKey].cn;
+    if (changed || opts.forcePop) {
+      state.headPop = 1.0;
+      state.exprPopT = 0;
+      if (opts.mood !== false) spawnMoodIcon(exprKey);
+    }
+    if (EXPR_META[exprKey]) exprBadgeEl.textContent = EXPR_META[exprKey].cn;
   }
 
   // --- Reading-time lock & cooldown ---
@@ -1436,7 +1592,7 @@
     }
     speech.pending = null;
     const line = pickLine(cat);
-    const expr = overrideExpr || line.expr;
+    const expr = situationalExpr(cat, line.expr, overrideExpr);
     setExpression(expr);
     state.subtitleFull = line.text;
     state.subtitleShown = '';
@@ -2141,7 +2297,7 @@
           spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0xffe08a, 14);
           playSfx('whoosh');
         }
-        if (k > 0.7) setExpression('smirk');
+        if (k > 0.7) setExpression('shocked');
       } else {
         const k = clamp((u - 0.88) / 0.27, 0, 1);
         trickPivot.rotation.x = 0;
@@ -2152,7 +2308,7 @@
         if (!trick.landed) {
           trick.landed = true;
           playSfx('hop');
-          setExpression(Math.random() < 0.5 ? 'smirk' : 'bliss');
+          setExpression(Math.random() < 0.5 ? 'smirk' : 'derp');
           sayCategory('idle_happy');
           spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 0.15, 0.2)), 0xf2d28a, 8);
         }
@@ -2164,6 +2320,7 @@
         headGroup.rotation.y = 0.7;
         tailPivot.rotation.y = Math.sin(u * 14) * 0.8;
         bodyGroup.position.y = -TRICK_PIVOT_Y + Math.abs(Math.sin(u * 10)) * 0.03;
+        setExpression('derp');
       } else {
         const k = (u - 1.7) / 0.7;
         trickPivot.rotation.y = Math.sin(k * Math.PI * 3) * 0.18 * (1 - k);
@@ -2178,7 +2335,7 @@
       tailPivot.rotation.x = -0.9 * k;
       headGroup.rotation.x = 0.15 * k;
       if (u > 1.7) bodyGroup.rotation.z = Math.sin(u * 28) * 0.06 * (1 - clamp((u - 1.7) / 0.5, 0, 1));
-      setExpression('bliss');
+      setExpression(u < 1.15 ? 'sleepy' : 'bliss');
     } else if (name === 'head_tilt') {
       let tilt = 0;
       if (u < 0.7) tilt = ease(u / 0.7) * 0.42;
@@ -2187,7 +2344,7 @@
       else tilt = -0.42 * (1 - ease(clamp((u - 1.6) / 0.4, 0, 1)));
       headGroup.rotation.z = tilt;
       if ((u > 0.7 && u < 0.85) || (u > 1.55 && u < 1.7)) headGroup.rotation.z += Math.sin(u * 60) * 0.06;
-      setExpression('smirk');
+      setExpression(u < 1.0 ? 'squint' : 'sweat');
     } else if (name === 'knead') {
       const step = Math.sin(u * 10);
       legs.fl.rotation.x = -0.7 * Math.max(0, step);
@@ -2195,7 +2352,7 @@
       bodyGroup.position.y = -TRICK_PIVOT_Y + Math.abs(Math.sin(u * 10)) * 0.025;
       bodyGroup.rotation.z = Math.sin(u * 5) * 0.05;
       tailPivot.rotation.y = Math.sin(u * 4) * 0.5;
-      setExpression('bliss');
+      setExpression(Math.floor(u * 1.4) % 2 === 0 ? 'bliss' : 'love');
     } else if (name === 'belly_roll') {
       if (u < 0.45) {
         trickPivot.rotation.z = ease(u / 0.45) * Math.PI;
@@ -2204,7 +2361,7 @@
         const w = Math.sin(u * 12);
         legs.fl.rotation.x = w * 0.6; legs.fr.rotation.x = -w * 0.6;
         legs.bl.rotation.x = -w * 0.5; legs.br.rotation.x = w * 0.5;
-        setExpression('bliss');
+        setExpression(u < 1.15 ? 'derp' : 'bliss');
       } else {
         trickPivot.rotation.z = Math.PI * (1 - ease(clamp((u - 1.9) / 0.7, 0, 1)));
       }
@@ -2263,6 +2420,20 @@
         state.mood = clamp(state.mood - 6, 0, 100);
         sayCategory('laser_rage');
         renderHud();
+      }
+    }
+
+    // 3a. Idle roaming expression drift (only while quiet, so dialogue faces stay readable)
+    if (state.exprDrift == null) state.exprDrift = 5.5;
+    state.exprDrift -= dt;
+    if (state.exprDrift <= 0) {
+      state.exprDrift = 4.2 + Math.random() * 3.4;
+      const quiet = !speech.showing && !trick.active && state.subtitleIdx >= state.subtitleFull.length;
+      if (quiet) {
+        const idleFaces = state.lampOn === false
+          ? ['sleepy', 'sleepy', 'deadpan']
+          : ['deadpan', 'squint', 'sleepy', 'sweat', 'smirk', 'derp'];
+        setExpression(pickFrom(idleFaces));
       }
     }
 
@@ -2367,12 +2538,45 @@
     headGroup.rotation.x += (targetPitch - headGroup.rotation.x) * Math.min(1, dt * 8);
     headGroup.rotation.z = Math.sin(t * 1.7) * 0.035;
 
-    if (state.headPop > 0) {
-      state.headPop = Math.max(0, state.headPop - dt * 5.5);
-      const s = 0.38 * (1.0 + Math.sin(state.headPop * Math.PI) * 0.11);
-      headGroup.scale.set(s, s * (1.0 - Math.sin(state.headPop * Math.PI) * 0.06), s);
+    // Elastic expression pop: 160ms 1.0 → 1.09 → 0.97 → 1.0
+    let popMul = 1;
+    if (state.exprPopT == null) state.exprPopT = 1;
+    if (state.exprPopT < 0.16) {
+      state.exprPopT += dt;
+      const u = clamp(state.exprPopT / 0.16, 0, 1);
+      if (u < 0.38) popMul = 1 + 0.09 * (u / 0.38);
+      else if (u < 0.72) popMul = 1.09 + (0.97 - 1.09) * ((u - 0.38) / 0.34);
+      else popMul = 0.97 + (1.0 - 0.97) * ((u - 0.72) / 0.28);
+    }
+    state.headPop = 0;
+    const hs = 0.38 * popMul;
+    headGroup.scale.set(hs, hs * (popMul > 1 ? 1 - (popMul - 1) * 0.45 : 1 + (1 - popMul) * 0.35), hs);
+
+    // Talking cadence: small rhythmic head/jaw bop while Animalese syllables are typing
+    const talkingNow = speech.showing && state.subtitleIdx < state.subtitleFull.length;
+    if (headGroup.userData.baseY == null) headGroup.userData.baseY = headGroup.position.y;
+    if (talkingNow) {
+      const bop = Math.sin(t * 16.5);
+      headGroup.position.y = headGroup.userData.baseY + Math.abs(bop) * 0.018;
+      headGroup.rotation.x += bop * 0.028;
     } else {
-      headGroup.scale.setScalar(0.38);
+      headGroup.position.y += (headGroup.userData.baseY - headGroup.position.y) * Math.min(1, dt * 10);
+    }
+
+    // Floating mood icons
+    for (let i = moodSprites.length - 1; i >= 0; i--) {
+      const m = moodSprites[i];
+      m.life -= dt;
+      m.spr.position.y += m.vy * dt;
+      const k = clamp(m.life / m.max, 0, 1);
+      m.spr.material.opacity = k > 0.45 ? 1 : k / 0.45;
+      const sc = 0.46 + (1 - k) * 0.12;
+      m.spr.scale.set(sc, sc, 1);
+      if (m.life <= 0) {
+        scene.remove(m.spr);
+        m.spr.material.dispose();
+        moodSprites.splice(i, 1);
+      }
     }
 
     // 6. Feather wand spring motion
@@ -2492,7 +2696,22 @@
   state.idleTimer = 18 + Math.random() * 8;
 
   // Expose test/debug API
+  if (exprBadgeEl) {
+    exprBadgeEl.style.cursor = 'pointer';
+    exprBadgeEl.title = '点击切换表情';
+    exprBadgeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const i = EXPR_CYCLE.indexOf(state.expr);
+      const next = EXPR_CYCLE[(i + 1 + EXPR_CYCLE.length) % EXPR_CYCLE.length];
+      setExpression(next, { forcePop: true });
+    });
+    exprBadgeEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+  }
+
   window.__GAME_DEBUG__ = {
+    setExpression: (key) => { setExpression(key, { forcePop: true }); return state.expr; },
+    expressionKeys: EXPR_CYCLE.slice(),
+    getExpression: () => state.expr,
     get bgmState() { return bgm.debug(); },
     triggerTrick: (name) => triggerTrick(name || 'backflip'),
     setPan: (rad) => { pan.angle = clamp(+rad || 0, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; return pan.angle; },

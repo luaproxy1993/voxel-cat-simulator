@@ -98,6 +98,44 @@
   }
   .mute-btn:hover { border-color: rgba(255, 212, 122, 0.7); }
   .mute-btn:active { transform: scale(0.94); }
+  .trick-btn {
+    background: rgba(26, 16, 11, 0.68);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(232, 188, 112, 0.42);
+    border-radius: 10px;
+    color: #ffe5a3;
+    font-size: 12px; font-weight: 700;
+    padding: 6px 9px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.42);
+    white-space: nowrap;
+  }
+  .trick-btn:active { transform: scale(0.95); }
+  .pan-tip {
+    position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+    z-index: 6; pointer-events: none;
+    background: rgba(26, 16, 11, 0.62);
+    border: 1px solid rgba(232, 188, 112, 0.32);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12px; font-weight: 700; color: #f6e3be;
+    letter-spacing: 0.4px;
+    transition: opacity 0.6s ease;
+  }
+  .pan-tip.gone { opacity: 0; }
+  .recenter-btn {
+    position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+    z-index: 6;
+    opacity: 0; pointer-events: none;
+    background: rgba(26, 16, 11, 0.72);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(232, 188, 112, 0.42);
+    border-radius: 999px;
+    color: #ffe5a3; font-size: 12px; font-weight: 700;
+    padding: 5px 14px; cursor: pointer;
+    transition: opacity 0.2s ease;
+  }
+  .recenter-btn.show { opacity: 1; pointer-events: auto; }
 
   /* Bottom UI Stack */
   .bottom-ui {
@@ -185,6 +223,8 @@
 <body>
   <div class="viewport">
     <canvas id="glCanvas"></canvas>
+    <div class="pan-tip" id="panTip">← 左右滑动环视客厅 →</div>
+    <button class="recenter-btn" id="recenterBtn">回中</button>
 
     <div class="hud-top">
       <div class="stat-panel">
@@ -198,6 +238,7 @@
         </div>
       </div>
       <div class="hud-right">
+        <button class="trick-btn" id="trickBtn" title="让猫表演小动作">🤸 后空翻</button>
         <div class="expr-badge" id="exprBadge">嫌弃眯眼</div>
         <button class="mute-btn" id="muteBtn" title="开关声音">🔊</button>
       </div>
@@ -6197,6 +6238,18 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
   headGroup.position.set(0, 0.98, 0.40);
   catRoot.add(headGroup);
 
+  // Trick pivot: rotate around the middle of the body so flips don't sink through the rug
+  const TRICK_PIVOT_Y = 0.52;
+  const trickPivot = new THREE.Group();
+  trickPivot.position.set(0, TRICK_PIVOT_Y, -0.02);
+  catRoot.add(trickPivot);
+  catRoot.remove(bodyGroup);
+  catRoot.remove(headGroup);
+  trickPivot.add(bodyGroup);
+  trickPivot.add(headGroup);
+  bodyGroup.position.y -= TRICK_PIVOT_Y;
+  headGroup.position.y -= TRICK_PIVOT_Y;
+
   catRoot.userData.propId = 'cat';
   // Body casts & receives soft shadows; low-poly faceted head casts shadow ONLY (no self-shadow acne on face!)
   bodyGroup.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -6865,6 +6918,7 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
     ai.moving = false;
     const now = performance.now();
     if (jumpAnim.active) return;
+    if (trick.active) { ai.moving = false; return; }
     if (state.location !== 'rug') {
       ai.mode = state.location === 'box' ? 'in_box' : 'on_tree';
       // face the player
@@ -7237,6 +7291,21 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
   }
 
   function onPointerMove(ev) {
+    if (pointerDown && pan.allowed) {
+      const dx = ev.clientX - pan.startX;
+      const dy = ev.clientY - pan.startY;
+      if (!pan.dragging && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) * 0.8) {
+        pan.dragging = true;
+        pan.moved = true;
+        pan.pending = null;
+        spam.active = false;
+        hidePanTip();
+      }
+      if (pan.dragging) {
+        applyPanDrag(ev.clientX);
+        return;
+      }
+    }
     const ndc = getNdc(ev);
     pointerNdc.set(ndc.x, ndc.y);
     const now = performance.now();
@@ -7292,6 +7361,30 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
   function onPointerDown(ev) {
     ensureAudio();
     pointerDown = true;
+    const rect0 = canvas.getBoundingClientRect();
+    const px = ev.clientX, py = ev.clientY;
+    const upper = (py - rect0.top) / rect0.height < 0.42;
+    pan.startX = px; pan.startY = py; pan.lastX = px; pan.lastT = performance.now();
+    pan.moved = false; pan.dragging = false; pan.vel = 0;
+    pan.startUpper = upper;
+    pan.allowed = panAllowedForGesture(ev, upper);
+    pan.pending = null;
+    const deferTap = pan.allowed && !(state.activeTab === 'toys' && (state.activeToy === 'wand' || state.activeToy === 'laser'));
+    if (deferTap) {
+      pan.pending = { x: px, y: py, ev };
+      // crowd hold-to-spam still arms, but only fires if the finger stays put
+      if (state.activeTab === 'toys' && (state.activeToy === 'crinkle' || state.activeToy === 'roach')) {
+        const ndc0 = getNdc(ev);
+        pointerNdc.set(ndc0.x, ndc0.y);
+        floorPointFromPointer(spam.point);
+        spam.active = true;
+        spam.kind = state.activeToy;
+        spam.timer = 0;
+        spam.sinceDown = 0;
+        spam.armedOnly = true;
+      }
+      return;
+    }
     const ndc = getNdc(ev);
     pointerNdc.set(ndc.x, ndc.y);
     raycaster.setFromCamera(pointerNdc, camera);
@@ -7364,12 +7457,73 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
     }
   }
 
-  function onPointerUp() { pointerDown = false; spam.active = false; }
+  function onPointerUp(ev) {
+    const wasPanning = pan.dragging;
+    const pending = pan.pending;
+    pan.dragging = false;
+    pan.pending = null;
+    pointerDown = false;
+    if (wasPanning) { spam.active = false; return; }
+    if (pending) {
+      spam.armedOnly = false;
+      if (!spam.fired) performTap(pending.ev);
+      spam.fired = false;
+      spam.active = false;
+      return;
+    }
+    spam.active = false;
+  }
+  window.addEventListener('pointercancel', () => { pan.dragging = false; pan.pending = null; pointerDown = false; spam.active = false; });
+
+  function performTap(ev) {
+    const ndc = getNdc(ev);
+    pointerNdc.set(ndc.x, ndc.y);
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    if (state.activeTab === 'toys' && (state.activeToy === 'crinkle' || state.activeToy === 'roach')) {
+      floorPointFromPointer(spam.point);
+      if (state.activeToy === 'crinkle') spawnCrinkleBall(spam.point);
+      else spawnFakeRoach(spam.point);
+      return;
+    }
+
+    const catHits = raycaster.intersectObject(catRoot, true);
+    if (catHits.length && (state.activeToy === 'pet' || state.activeTab !== 'toys')) {
+      triggerPet();
+      return;
+    }
+
+    const propHits = raycaster.intersectObjects(clickableProps, true);
+    if (propHits.length && state.activeToy !== 'laser' && state.activeToy !== 'wand') {
+      let obj = propHits[0].object;
+      while (obj && !obj.userData.propId) obj = obj.parent;
+      if (obj && obj.userData.propId === 'fireplace') {
+        room.toggleFireplace();
+        playSfx('switch');
+        sayCategory('prop_tv');
+        return;
+      }
+      if (obj && obj.userData.propId === 'xmastree') {
+        room.toggleXmasTree();
+        playSfx('switch');
+        sayCategory('prop_tree');
+        return;
+      }
+      if (obj && obj.userData.propId) {
+        triggerProp(obj.userData.propId);
+        return;
+      }
+    }
+
+    if (state.activeTab === 'toys') {
+      if (state.activeToy === 'pet') triggerPet();
+    }
+  }
 
   // Hold-to-spam: while holding on the canvas with 响纸球 / 假蟑螂 selected, fire one every ~85ms
-  const spam = { active: false, kind: '', timer: 0, sinceDown: 0, point: new THREE.Vector3() };
+  const spam = { active: false, kind: '', timer: 0, sinceDown: 0, point: new THREE.Vector3(), fired: false, armedOnly: false };
   function updateSpam(dt) {
-    if (!spam.active || !pointerDown) return;
+    if (!spam.active || !pointerDown || pan.dragging) return;
     if (state.activeTab !== 'toys' || state.activeToy !== spam.kind) { spam.active = false; return; }
     spam.sinceDown += dt;
     if (spam.sinceDown < 0.28) return; // short hold threshold so a normal click stays a single throw
@@ -7379,8 +7533,65 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
       floorPointFromPointer(spam.point);
       if (spam.kind === 'crinkle') spawnCrinkleBall(spam.point);
       else spawnFakeRoach(spam.point);
+      spam.fired = true;
     }
   }
+
+
+  // ========================
+  // 10b. HORIZONTAL SWIPE ROOM PANNING
+  // ========================
+  const PAN_LIMIT = 0.34;
+  const pan = { angle: 0, vel: 0, dragging: false, moved: false, allowed: false, startX: 0, startY: 0, lastX: 0, lastT: 0, pending: null, startUpper: false };
+  const recenterBtn = document.getElementById('recenterBtn');
+  const panTip = document.getElementById('panTip');
+  let panTipHidden = false;
+  function hidePanTip() {
+    if (panTipHidden || !panTip) return;
+    panTipHidden = true;
+    panTip.classList.add('gone');
+  }
+  setTimeout(hidePanTip, 4200);
+  if (recenterBtn) recenterBtn.addEventListener('click', (e) => { e.stopPropagation(); pan.angle = 0; pan.vel = 0; });
+
+  function panAllowedForGesture(ev, upper) {
+    const wandOrLaser = state.activeTab === 'toys' && (state.activeToy === 'wand' || state.activeToy === 'laser');
+    if (wandOrLaser) return upper;
+    return true;
+  }
+
+  function applyPanDrag(clientX) {
+    const r = canvas.getBoundingClientRect();
+    const dx = clientX - pan.lastX;
+    pan.lastX = clientX;
+    // drag left -> look right (content follows the finger)
+    const dAngle = -(dx / Math.max(1, r.width)) * 1.55;
+    pan.angle += dAngle;
+    const now = performance.now();
+    const dtm = Math.max(8, now - pan.lastT);
+    pan.vel = dAngle / (dtm / 1000);
+    pan.lastT = now;
+    // soft rubber band past the limits
+    if (pan.angle > PAN_LIMIT) pan.angle = PAN_LIMIT + (pan.angle - PAN_LIMIT) * 0.35;
+    if (pan.angle < -PAN_LIMIT) pan.angle = -PAN_LIMIT + (pan.angle + PAN_LIMIT) * 0.35;
+    pan.angle = clamp(pan.angle, -PAN_LIMIT - 0.08, PAN_LIMIT + 0.08);
+  }
+
+  function updatePan(dt) {
+    if (!pan.dragging) {
+      pan.angle += pan.vel * dt;
+      pan.vel *= Math.exp(-dt * 4.2);
+      if (Math.abs(pan.vel) < 0.01) pan.vel = 0;
+      if (pan.angle > PAN_LIMIT) { pan.angle += (PAN_LIMIT - pan.angle) * Math.min(1, dt * 8); pan.vel = 0; }
+      if (pan.angle < -PAN_LIMIT) { pan.angle += (-PAN_LIMIT - pan.angle) * Math.min(1, dt * 8); pan.vel = 0; }
+    }
+    if (recenterBtn) recenterBtn.classList.toggle('show', Math.abs(pan.angle) > 0.08);
+  }
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'ArrowLeft' || ev.key === 'a' || ev.key === 'A') { pan.angle = clamp(pan.angle - 0.12, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; hidePanTip(); }
+    if (ev.key === 'ArrowRight' || ev.key === 'd' || ev.key === 'D') { pan.angle = clamp(pan.angle + 0.12, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; hidePanTip(); }
+  });
 
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointermove', onPointerMove);
@@ -7489,6 +7700,168 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
 
 
 
+
+  // ========================
+  // CUTE CAT TRICKS
+  // ========================
+  const trick = { active: false, name: '', t: 0, dur: 1, buttonClicks: 0, idleTimer: 16 + Math.random() * 6, landed: false, sparked: false };
+  const TRICK_CYCLE = ['backflip', 'head_tilt', 'stretch', 'knead', 'tail_spin', 'belly_roll', 'backflip'];
+  const TRICK_DUR = { backflip: 1.15, tail_spin: 2.4, stretch: 2.2, head_tilt: 2.0, knead: 1.9, belly_roll: 2.6 };
+
+  function triggerTrick(name) {
+    if (jumpAnim.active) return false;
+    if (state.location !== 'rug') return false;
+    if (!TRICK_DUR[name]) name = 'backflip';
+    trick.active = true;
+    trick.name = name;
+    trick.t = 0;
+    trick.dur = TRICK_DUR[name];
+    trick.landed = false;
+    trick.sparked = false;
+    ai.moving = false;
+    return true;
+  }
+
+  function resetTrickPose() {
+    trickPivot.rotation.set(0, 0, 0);
+    trickPivot.position.set(0, TRICK_PIVOT_Y, -0.02);
+    bodyGroup.rotation.set(0, 0, 0);
+    bodyGroup.scale.set(1, 1, 1);
+    headGroup.rotation.z = 0;
+  }
+
+  function ease(u) { return u * u * (3 - 2 * u); }
+
+  function updateTricks(dt, t) {
+    // spontaneous cute behavior while idle on the rug
+    if (!trick.active && state.location === 'rug' && !jumpAnim.active) {
+      trick.idleTimer -= dt;
+      if (trick.idleTimer <= 0) {
+        trick.idleTimer = 14 + Math.random() * 8;
+        const idlePool = ['head_tilt', 'stretch', 'knead', 'tail_spin', 'belly_roll', 'head_tilt', 'knead'];
+        if (Math.random() < 0.18) idlePool.push('backflip');
+        triggerTrick(idlePool[Math.floor(Math.random() * idlePool.length)]);
+      }
+    }
+    if (!trick.active) return;
+
+    trick.t += dt;
+    const u = trick.t;
+    const name = trick.name;
+    // clear previous pose offsets that the locomotion block may have written
+    trickPivot.rotation.set(0, 0, 0);
+    trickPivot.position.set(0, TRICK_PIVOT_Y, -0.02);
+
+    if (name === 'backflip') {
+      if (u < 0.22) {
+        const k = ease(u / 0.22);
+        bodyGroup.position.y = -TRICK_PIVOT_Y - 0.10 * k;
+        bodyGroup.scale.set(1 + 0.06 * k, 1 - 0.16 * k, 1 + 0.04 * k);
+        headGroup.rotation.x = -0.18 * k;
+        setExpression('squint');
+      } else if (u < 0.88) {
+        const k = (u - 0.22) / 0.66;
+        const hop = Math.sin(k * Math.PI) * 1.65;
+        trickPivot.position.y = TRICK_PIVOT_Y + hop;
+        trickPivot.rotation.x = -Math.PI * 2 * ease(k);
+        bodyGroup.position.y = -TRICK_PIVOT_Y;
+        bodyGroup.scale.set(0.96, 1.06, 0.96);
+        // tuck paws
+        legs.fl.rotation.x = -1.1; legs.fr.rotation.x = -1.1;
+        legs.bl.rotation.x = 1.0; legs.br.rotation.x = 1.0;
+        tailPivot.rotation.x = -0.8;
+        if (!trick.sparked && k > 0.35) {
+          trick.sparked = true;
+          setExpression('shocked');
+          spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0xffe08a, 14);
+          playSfx('whoosh');
+        }
+        if (k > 0.7) setExpression('smirk');
+      } else {
+        const k = clamp((u - 0.88) / 0.27, 0, 1);
+        trickPivot.rotation.x = 0;
+        trickPivot.position.y = TRICK_PIVOT_Y;
+        const squash = Math.sin(k * Math.PI);
+        bodyGroup.scale.set(1 + 0.12 * squash, 1 - 0.18 * squash, 1 + 0.08 * squash);
+        bodyGroup.position.y = -TRICK_PIVOT_Y - 0.04 * squash;
+        if (!trick.landed) {
+          trick.landed = true;
+          playSfx('hop');
+          setExpression(Math.random() < 0.5 ? 'smirk' : 'bliss');
+          sayCategory('idle_happy');
+          spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 0.15, 0.2)), 0xf2d28a, 8);
+        }
+      }
+    } else if (name === 'tail_spin') {
+      if (u < 1.7) {
+        const k = u / 1.7;
+        trickPivot.rotation.y = k * Math.PI * 2 * 2.5;
+        headGroup.rotation.y = 0.7;
+        tailPivot.rotation.y = Math.sin(u * 14) * 0.8;
+        bodyGroup.position.y = -TRICK_PIVOT_Y + Math.abs(Math.sin(u * 10)) * 0.03;
+      } else {
+        const k = (u - 1.7) / 0.7;
+        trickPivot.rotation.y = Math.sin(k * Math.PI * 3) * 0.18 * (1 - k);
+        setExpression('shocked');
+      }
+    } else if (name === 'stretch') {
+      const k = u < 0.45 ? ease(u / 0.45) : (u < 1.5 ? 1 : 1 - ease(clamp((u - 1.5) / 0.7, 0, 1)));
+      bodyGroup.rotation.x = 0.42 * k;
+      bodyGroup.position.y = -TRICK_PIVOT_Y - 0.06 * k;
+      legs.fl.rotation.x = -1.15 * k;
+      legs.fr.rotation.x = -1.15 * k;
+      tailPivot.rotation.x = -0.9 * k;
+      headGroup.rotation.x = 0.15 * k;
+      if (u > 1.7) bodyGroup.rotation.z = Math.sin(u * 28) * 0.06 * (1 - clamp((u - 1.7) / 0.5, 0, 1));
+      setExpression('bliss');
+    } else if (name === 'head_tilt') {
+      let tilt = 0;
+      if (u < 0.7) tilt = ease(u / 0.7) * 0.42;
+      else if (u < 1.0) tilt = 0.42;
+      else if (u < 1.6) tilt = 0.42 - ease((u - 1.0) / 0.6) * 0.84;
+      else tilt = -0.42 * (1 - ease(clamp((u - 1.6) / 0.4, 0, 1)));
+      headGroup.rotation.z = tilt;
+      if ((u > 0.7 && u < 0.85) || (u > 1.55 && u < 1.7)) headGroup.rotation.z += Math.sin(u * 60) * 0.06;
+      setExpression('smirk');
+    } else if (name === 'knead') {
+      const step = Math.sin(u * 10);
+      legs.fl.rotation.x = -0.7 * Math.max(0, step);
+      legs.fr.rotation.x = -0.7 * Math.max(0, -step);
+      bodyGroup.position.y = -TRICK_PIVOT_Y + Math.abs(Math.sin(u * 10)) * 0.025;
+      bodyGroup.rotation.z = Math.sin(u * 5) * 0.05;
+      tailPivot.rotation.y = Math.sin(u * 4) * 0.5;
+      setExpression('bliss');
+    } else if (name === 'belly_roll') {
+      if (u < 0.45) {
+        trickPivot.rotation.z = ease(u / 0.45) * Math.PI;
+      } else if (u < 1.9) {
+        trickPivot.rotation.z = Math.PI;
+        const w = Math.sin(u * 12);
+        legs.fl.rotation.x = w * 0.6; legs.fr.rotation.x = -w * 0.6;
+        legs.bl.rotation.x = -w * 0.5; legs.br.rotation.x = w * 0.5;
+        setExpression('bliss');
+      } else {
+        trickPivot.rotation.z = Math.PI * (1 - ease(clamp((u - 1.9) / 0.7, 0, 1)));
+      }
+      trickPivot.position.y = TRICK_PIVOT_Y + (name === 'belly_roll' ? 0.08 : 0);
+    }
+
+    if (u >= trick.dur) {
+      trick.active = false;
+      resetTrickPose();
+      bodyGroup.position.y = -TRICK_PIVOT_Y;
+      trick.idleTimer = 14 + Math.random() * 8;
+    }
+  }
+
+  const trickBtn = document.getElementById('trickBtn');
+  if (trickBtn) trickBtn.addEventListener('click', () => {
+    ensureAudio();
+    if (trick.buttonClicks === 0) triggerTrick('backflip');
+    else triggerTrick(TRICK_CYCLE[trick.buttonClicks % TRICK_CYCLE.length]);
+    trick.buttonClicks++;
+  });
+
   function animate(now) {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, (now - lastT) / 1000);
@@ -7589,7 +7962,7 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
     const bounce = walking ? Math.abs(Math.cos(ai.phase)) * 0.035 : Math.sin(t * 2.6) * 0.012;
     const pounceY = ai.pounce > 0 ? Math.sin(ai.pounce * Math.PI) * 0.22 : 0;
     if (ai.pounce > 0) ai.pounce = Math.max(0, ai.pounce - dt * 2.8);
-    bodyGroup.position.y = bounce + pounceY - ai.sitBlend * 0.05;
+    bodyGroup.position.y = -TRICK_PIVOT_Y + bounce + pounceY - ai.sitBlend * 0.05;
     bodyGroup.rotation.z = walking ? Math.sin(ai.phase) * 0.05 : 0;
     bodyGroup.rotation.x = ai.sitBlend * 0.06 - (ai.recoil > 0 ? 0.12 : 0);
     bodyGroup.scale.y = 1.0 + Math.sin(t * 2.6) * 0.018;
@@ -7722,8 +8095,16 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
       camera.updateProjectionMatrix();
       hemiLight.color.setHex(0xffe1b8);
     }
+    updatePan(dt);
+    updateTricks(dt, t);
+    // Horizontal look-around: small lateral dolly + yaw toward the sides, kept inside the walls
+    const panA = pan.angle;
+    camX += Math.sin(panA) * 1.55;
+    camZ -= (1 - Math.cos(panA)) * 0.9;
     camera.position.set(camX, camY, camZ);
-    camera.lookAt(camFollow.x, 1.44 + Math.sin(t * 0.53) * 0.014, -1.6 + camFollow.z);
+    const lookX = camX + Math.sin(panA) * 7.2 + camFollow.x * Math.cos(panA);
+    const lookZ = camZ - Math.cos(panA) * 9.4 + camFollow.z;
+    camera.lookAt(lookX, 1.44 + Math.sin(t * 0.53) * 0.014, lookZ);
     camera.rotateZ(Math.sin(t * 0.43 + 0.7) * 0.009 + Math.sin(t * 1.27) * 0.003);
 
     renderer.render(scene, camera);
@@ -7745,6 +8126,9 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
 
   // Expose test/debug API
   window.__GAME_DEBUG__ = {
+    triggerTrick: (name) => triggerTrick(name || 'backflip'),
+    setPan: (rad) => { pan.angle = clamp(+rad || 0, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; return pan.angle; },
+    getPan: () => pan.angle,
     totalDialogueLines: Object.values(DIALOGUE).reduce((n, p) => n + p.lines.length, 0),
     uniqueDialogueLines: new Set(Object.values(DIALOGUE).flatMap(p => p.lines.map(l => l.text))).size,
     perPool: Object.fromEntries(Object.entries(DIALOGUE).map(([k, p]) => [k, p.lines.length])),
@@ -7770,6 +8154,10 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
       drawCalls: renderer.info.render.calls,
       triangles: renderer.info.render.triangles,
     }),
+    triggerTrick: (name) => triggerTrick(name || 'backflip'),
+    setPan: (rad) => { pan.angle = clamp(+rad || 0, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; return pan.angle; },
+    getPan: () => pan.angle,
+    getTrick: () => ({ active: trick.active, name: trick.name, t: trick.t }),
     throwBallAt: (x, z) => spawnCrinkleBall({ x, z }),
     throwRoachAt: (x, z) => spawnFakeRoach({ x, z }),
     selectTab: (tab) => {

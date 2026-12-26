@@ -119,6 +119,44 @@ const html = `<!DOCTYPE html>
   }
   .mute-btn:hover { border-color: rgba(255, 212, 122, 0.7); }
   .mute-btn:active { transform: scale(0.94); }
+  .trick-btn {
+    background: rgba(26, 16, 11, 0.68);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(232, 188, 112, 0.42);
+    border-radius: 10px;
+    color: #ffe5a3;
+    font-size: 12px; font-weight: 700;
+    padding: 6px 9px; cursor: pointer;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.42);
+    white-space: nowrap;
+  }
+  .trick-btn:active { transform: scale(0.95); }
+  .pan-tip {
+    position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+    z-index: 6; pointer-events: none;
+    background: rgba(26, 16, 11, 0.62);
+    border: 1px solid rgba(232, 188, 112, 0.32);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 12px; font-weight: 700; color: #f6e3be;
+    letter-spacing: 0.4px;
+    transition: opacity 0.6s ease;
+  }
+  .pan-tip.gone { opacity: 0; }
+  .recenter-btn {
+    position: absolute; left: 50%; top: 58px; transform: translateX(-50%);
+    z-index: 6;
+    opacity: 0; pointer-events: none;
+    background: rgba(26, 16, 11, 0.72);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(232, 188, 112, 0.42);
+    border-radius: 999px;
+    color: #ffe5a3; font-size: 12px; font-weight: 700;
+    padding: 5px 14px; cursor: pointer;
+    transition: opacity 0.2s ease;
+  }
+  .recenter-btn.show { opacity: 1; pointer-events: auto; }
 
   /* Bottom UI Stack */
   .bottom-ui {
@@ -206,6 +244,8 @@ const html = `<!DOCTYPE html>
 <body>
   <div class="viewport">
     <canvas id="glCanvas"></canvas>
+    <div class="pan-tip" id="panTip">← 左右滑动环视客厅 →</div>
+    <button class="recenter-btn" id="recenterBtn">回中</button>
 
     <div class="hud-top">
       <div class="stat-panel">
@@ -219,6 +259,7 @@ const html = `<!DOCTYPE html>
         </div>
       </div>
       <div class="hud-right">
+        <button class="trick-btn" id="trickBtn" title="让猫表演小动作">🤸 后空翻</button>
         <div class="expr-badge" id="exprBadge">嫌弃眯眼</div>
         <button class="mute-btn" id="muteBtn" title="开关声音">🔊</button>
       </div>

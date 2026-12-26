@@ -313,9 +313,9 @@
     const img = new Image();
     img.src = dataUrl;
     const tex = new THREE.Texture(img);
-    tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
     tex.colorSpace = THREE.SRGBColorSpace;
     img.onload = () => { tex.needsUpdate = true; };
     if (img.complete) tex.needsUpdate = true;
@@ -339,185 +339,142 @@
   } = room;
 
   // ========================
-  // 6. THE CAT: EXACT PORT OF render_head.py LOW-POLY FACETED HEAD + VOXEL BODY
+  // 6. THE CAT: SANDY-BEIGE FACETED LOW-POLY BODY + EXACT YAJU SENPAI HEAD + CURLY HAIR + CAT EARS
   // ========================
+  const catFurMat = new THREE.MeshStandardMaterial({
+    map: furTex, color: 0xf4e3be, emissive: 0x4b391e, emissiveIntensity: 0.24, flatShading: true, roughness: 0.78, metalness: 0.02,
+  });
+  const catFurShadeMat = new THREE.MeshStandardMaterial({
+    map: furTex, color: 0xdfcaa0, emissive: 0x3b2c15, emissiveIntensity: 0.20, flatShading: true, roughness: 0.82, metalness: 0.02,
+  });
+  const catInnerEarMat = new THREE.MeshStandardMaterial({
+    color: 0xeaa696, emissive: 0x3e1c16, emissiveIntensity: 0.22, flatShading: true, roughness: 0.82,
+  });
+  const catHairMat = new THREE.MeshStandardMaterial({
+    color: 0x1b130f, flatShading: true, roughness: 0.94, metalness: 0.02,
+  });
+
   function buildExactLowPolyCatHead() {
-    const xs = [-1.18, -0.90, -0.58, -0.28, 0.0, 0.28, 0.58, 0.90, 1.18];
-    const ys = [ 1.12,  0.80,  0.48,  0.20, -0.06, -0.36, -0.66, -0.96];
+    const headGroup = new THREE.Group();
+
+    // Sculpted oval human-proportioned low-poly face front mesh (9x8 oval grid, zero rectangular corners!)
+    const xs = [-0.92, -0.72, -0.48, -0.24, 0.0, 0.24, 0.48, 0.72, 0.92];
+    const ys = [ 1.02,  0.76,  0.48,  0.20, -0.08, -0.38, -0.68, -0.94];
     const nx = xs.length, ny = ys.length;
     const verts = [];
 
-    function zOf(x, y) {
-      const ax = Math.abs(x) / 1.18;
-      let z = 0.62 - 0.72 * Math.pow(ax, 1.55);
-      z += 0.18 * Math.exp(-((y - 0.50) ** 2) / 0.034) * Math.exp(-(x ** 2) / 0.70);
-      z += 0.10 * Math.exp(-(x ** 2) / 0.045) * Math.exp(-((y - 0.18) ** 2) / 0.10);
-      z += 0.22 * Math.exp(-(x ** 2) / 0.050) * Math.exp(-((y + 0.06) ** 2) / 0.040);
-      z += 0.18 * Math.exp(-((Math.abs(x) - 0.58) ** 2) / 0.045) * Math.exp(-((y + 0.02) ** 2) / 0.05);
-      z += 0.08 * Math.exp(-(x ** 2) / 0.18) * Math.exp(-((y + 0.70) ** 2) / 0.04);
-      z += 0.05 * Math.exp(-((Math.abs(x) - 0.28) ** 2) / 0.04) * Math.exp(-((y + 0.34) ** 2) / 0.05);
-      return z;
-    }
-
-    const idx = {};
     for (let j = 0; j < ny; j++) {
       for (let i = 0; i < nx; i++) {
-        let xx = xs[i];
-        const y = ys[j];
-        if (j === ny - 1) xx *= 0.78;
-        if (j === 0) xx *= 0.62;
-        if (j === 1 && Math.abs(xs[i]) > 1.0) xx *= 0.70;
-        if (j === 2 && Math.abs(xs[i]) > 1.0) xx *= 0.86;
-        if (j === ny - 2) xx *= 0.92;
-        idx[`${i},${j}`] = verts.length;
-        verts.push([xx, y, zOf(xx, y)]);
+        let x = xs[i], y = ys[j];
+        // Smooth elliptical face silhouette: rounds off temples & jaw/chin tightly so zero background corners appear
+        const yn = (y - 0.06) / 1.04;
+        const ovalScale = Math.sqrt(Math.max(0.18, 1.0 - Math.min(0.86, yn * yn * 0.88)));
+        const chinTighten = y < -0.35 ? 1.0 - ((-0.35 - y) / 0.65) * 0.24 : 1.0;
+        x *= ovalScale * chinTighten;
+
+        const u = x / 0.94;
+        const v = (y - 0.04) / 1.02;
+        let z = 0.78 - 0.44 * u * u - 0.18 * v * v;
+        // Subtle nose bridge, cheek, and chin relief
+        z += 0.14 * Math.exp(-((x / 0.22) ** 2 + ((y - 0.04) / 0.26) ** 2));
+        z += 0.05 * Math.exp(-(((Math.abs(x) - 0.42) / 0.28) ** 2 + ((y + 0.08) / 0.30) ** 2));
+        z += 0.04 * Math.exp(-((x / 0.24) ** 2 + ((y + 0.72) / 0.22) ** 2));
+        verts.push([x, y, z]);
       }
     }
 
-    const frontTris = [];
-    const furTris = [];
-
+    const posArr = [];
+    const uvArr = [];
+    function pushTri(a, b, c) {
+      for (const idx of [a, b, c]) {
+        const [vx, vy, vz] = verts[idx];
+        posArr.push(vx, vy, vz);
+        // Map oval front grid cleanly onto 256x256 cropped face texture
+        const u = clamp((vx + 0.94) / 1.88, 0.03, 0.97);
+        const v = clamp(1.0 - (1.04 - vy) / 1.98, 0.04, 0.97);
+        uvArr.push(u, v);
+      }
+    }
     for (let j = 0; j < ny - 1; j++) {
       for (let i = 0; i < nx - 1; i++) {
-        const a = idx[`${i},${j}`];
-        const b = idx[`${i + 1},${j}`];
-        const c = idx[`${i + 1},${j + 1}`];
-        const d = idx[`${i},${j + 1}`];
-        if ((i + j) % 2 === 0) {
-          frontTris.push([a, d, b], [b, d, c]);
-        } else {
-          frontTris.push([a, d, c], [a, c, b]);
-        }
+        const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
+        pushTri(a, c, b);
+        pushTri(b, c, d);
       }
     }
+    const frontGeo = new THREE.BufferGeometry();
+    frontGeo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+    frontGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+    frontGeo.computeVertexNormals();
 
-    function addSide(col, sign) {
-      const frontIds = [];
-      const backIds = [];
-      for (let j = 0; j < ny; j++) {
-        const fid = idx[`${col},${j}`];
-        frontIds.push(fid);
-        const [x, y, z] = verts[fid];
-        backIds.push(verts.length);
-        verts.push([x * 0.92 + sign * 0.02, y * 0.96, z - 0.85]);
-      }
-      for (let j = 0; j < ny - 1; j++) {
-        const a = frontIds[j], b = frontIds[j + 1], c = backIds[j + 1], d = backIds[j];
-        if (sign < 0) furTris.push([a, d, b], [b, d, c]);
-        else furTris.push([a, b, d], [b, c, d]);
-      }
-      return backIds;
-    }
-    const leftBack = addSide(0, -1);
-    const rightBack = addSide(nx - 1, +1);
-
-    for (let j = 0; j < ny - 1; j++) {
-      furTris.push([leftBack[j], rightBack[j], leftBack[j + 1]]);
-      furTris.push([rightBack[j], rightBack[j + 1], leftBack[j + 1]]);
-    }
-
-    // Top skull
-    const topFront = [];
-    const topBack = [];
-    for (let i = 0; i < nx; i++) {
-      const fid = idx[`${i},0`];
-      topFront.push(fid);
-      const [x, y, z] = verts[fid];
-      topBack.push(verts.length);
-      verts.push([x * 0.9, y + 0.02, z - 0.85]);
-    }
-    for (let i = 0; i < nx - 1; i++) {
-      furTris.push([topFront[i], topFront[i + 1], topBack[i]]);
-      furTris.push([topFront[i + 1], topBack[i + 1], topBack[i]]);
-    }
-
-    // Tapered lower jaw
-    const jawTop = [];
-    const jawMid = [];
-    const jawBot = [];
-    for (let i = 0; i < nx; i++) {
-      const fid = idx[`${i},${ny - 1}`];
-      jawTop.push(fid);
-      const [x, y, z] = verts[fid];
-      const t = Math.abs(x) / 1.18;
-      jawMid.push(verts.length);
-      verts.push([x * 0.72, y - 0.22, z - 0.02 - 0.08 * t]);
-      jawBot.push(verts.length);
-      verts.push([x * 0.38, y - 0.40, z - 0.10]);
-    }
-    for (let i = 0; i < nx - 1; i++) {
-      furTris.push([jawTop[i], jawMid[i], jawTop[i + 1]], [jawTop[i + 1], jawMid[i], jawMid[i + 1]]);
-      furTris.push([jawMid[i], jawBot[i], jawMid[i + 1]], [jawMid[i + 1], jawBot[i], jawBot[i + 1]]);
-    }
-
-    // Symmetrical triangular cat ears (3D prism so solid from every angle)
-    function addEar(sign) {
-      const baseY = 0.86;
-      const pts = [
-        [sign * 0.42, baseY, 0.22],
-        [sign * 1.08, baseY - 0.02, 0.10],
-        [sign * 0.78, baseY + 0.78, 0.08],
-        [sign * 0.46, baseY, -0.18],
-        [sign * 1.02, baseY - 0.02, -0.22],
-        [sign * 0.76, baseY + 0.70, -0.16],
-      ];
-      const ids = pts.map(p => { const id = verts.length; verts.push(p); return id; });
-      const [a, b, c, d, e, f] = ids;
-      if (sign < 0) {
-        furTris.push([a, c, b], [d, e, f], [a, d, c], [c, d, f], [b, c, e], [c, f, e]);
-      } else {
-        furTris.push([a, b, c], [d, f, e], [a, c, d], [c, f, d], [b, e, c], [c, e, f]);
-      }
-    }
-    addEar(-1);
-    addEar(+1);
-
-    function makeGeo(tris, isFace) {
-      const pos = new Float32Array(tris.length * 9);
-      const uvs = new Float32Array(tris.length * 6);
-      for (let ti = 0; ti < tris.length; ti++) {
-        const tri = tris[ti];
-        for (let k = 0; k < 3; k++) {
-          const p = verts[tri[k]];
-          pos[ti * 9 + k * 3 + 0] = p[0];
-          pos[ti * 9 + k * 3 + 1] = p[1];
-          pos[ti * 9 + k * 3 + 2] = p[2];
-          if (isFace) {
-            const u = (p[0] + 1.28) / 2.56;
-            const v = 1.0 - (1.18 - p[1]) / 2.16;
-            uvs[ti * 6 + k * 2 + 0] = u;
-            uvs[ti * 6 + k * 2 + 1] = v;
-          } else {
-            uvs[ti * 6 + k * 2 + 0] = ((p[0] + 1.4) / 2.8) % 1;
-            uvs[ti * 6 + k * 2 + 1] = ((p[1] + 1.4) / 2.8) % 1;
-          }
-        }
-      }
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-      geo.computeVertexNormals();
-      return geo;
-    }
-
-    const headGroup = new THREE.Group();
     const faceMat = new THREE.MeshLambertMaterial({
-      map: faceTextures.squint,
-      emissive: 0xffe6c8,
-      emissiveMap: faceTextures.squint,
-      emissiveIntensity: 0.45,
+      map: faceTextures.deadpan,
+      emissive: 0xffe8ce,
+      emissiveMap: faceTextures.deadpan,
+      emissiveIntensity: 0.46,
       flatShading: true,
       side: THREE.DoubleSide,
     });
-    const furMat = new THREE.MeshLambertMaterial({
-      map: furTex,
-      flatShading: true,
-      side: THREE.DoubleSide,
-    });
-    const frontMesh = new THREE.Mesh(makeGeo(frontTris, true), faceMat);
-    const furMesh = new THREE.Mesh(makeGeo(furTris, false), furMat);
-    headGroup.add(frontMesh, furMesh);
-    headGroup.scale.setScalar(0.36);
+    const frontMesh = new THREE.Mesh(frontGeo, faceMat);
+    headGroup.add(frontMesh);
+
+    // Solid sculpted cranium / jaw backing tucked snugly behind the oval front face
+    const skullGeo = new THREE.IcosahedronGeometry(0.86, 1);
+    skullGeo.scale(0.94, 1.04, 0.90);
+    const skullSkinMat = new THREE.MeshStandardMaterial({ color: 0xb67b56, flatShading: true, roughness: 0.85 });
+    const skullMesh = new THREE.Mesh(skullGeo, skullSkinMat);
+    skullMesh.position.set(0, 0.02, -0.14);
+    headGroup.add(skullMesh);
+
+    // Signature dark short curly hair cap wrapping top, crown, sides, and back of head
+    const hairGroup = new THREE.Group();
+    const hairDome = new THREE.Mesh(new THREE.IcosahedronGeometry(1.00, 1), catHairMat);
+    hairDome.scale.set(1.02, 0.96, 0.88);
+    hairDome.position.set(0, 0.42, -0.36);
+    hairGroup.add(hairDome);
+
+    // Bushy low-poly curly hair clusters framing the hairline, temples & crown WITHOUT poking through the forehead!
+    const tuftSpecs = [
+      [-0.66, 0.98, 0.06, 0.34], [-0.24, 1.18, 0.08, 0.38], [0.24, 1.18, 0.08, 0.38], [0.66, 0.98, 0.06, 0.34],
+      [0.0, 1.26, -0.14, 0.42],
+      [-0.86, 0.56, -0.06, 0.32], [0.86, 0.56, -0.06, 0.32],
+      [-0.82, 0.18, -0.14, 0.28], [0.82, 0.18, -0.14, 0.28],
+      [-0.52, 1.00, -0.46, 0.42], [0.0, 1.10, -0.54, 0.44], [0.52, 1.00, -0.46, 0.42],
+      [-0.56, 0.24, -0.70, 0.42], [0.0, 0.28, -0.80, 0.44], [0.56, 0.24, -0.70, 0.42],
+    ];
+    const tuftGeo = new THREE.DodecahedronGeometry(1, 0);
+    for (const [tx, ty, tz, sc] of tuftSpecs) {
+      const tf = new THREE.Mesh(tuftGeo, catHairMat);
+      tf.position.set(tx, ty, tz);
+      tf.scale.set(sc, sc * 0.88, sc * 0.92);
+      tf.rotation.set(tx * 2, ty * 2, tz * 2);
+      hairGroup.add(tf);
+    }
+    headGroup.add(hairGroup);
+
+    // Pair of cute, prominent sandy-beige low-poly cat ears perched right on top of his dark curly hair!
+    function makeCatEar(sign) {
+      const eg = new THREE.Group();
+      eg.position.set(sign * 0.68, 1.20, 0.04);
+      eg.rotation.set(0.06, sign * 0.16, -sign * 0.26);
+      const outer = new THREE.Mesh(new THREE.ConeGeometry(0.44, 0.88, 4), catFurMat);
+      outer.rotation.y = Math.PI / 4;
+      outer.scale.set(1.06, 1.0, 0.62);
+      outer.position.y = 0.30;
+      eg.add(outer);
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.54, 3), catInnerEarMat);
+      inner.scale.set(1.0, 1.0, 0.34);
+      inner.position.set(0, 0.24, 0.15);
+      eg.add(inner);
+      return eg;
+    }
+    const earL = makeCatEar(-1);
+    const earR = makeCatEar(+1);
+    headGroup.add(earL, earR);
+    headGroup.userData.earL = earL;
+    headGroup.userData.earR = earR;
+
+    headGroup.scale.setScalar(0.345);
     return { headGroup, faceMat, frontMesh };
   }
 
@@ -530,67 +487,81 @@
   catRoot.position.copy(LOCATIONS.rug);
   scene.add(catRoot);
 
-  const catBodyMat = new THREE.MeshLambertMaterial({ map: furTex });
-  const catDarkMat = new THREE.MeshLambertMaterial({ map: furTex, color: 0xcc8844 });
-
   const bodyGroup = new THREE.Group();
   catRoot.add(bodyGroup);
 
-  // Voxel cat body: horizontal torso + haunches (standing/walking quadruped)
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.40, 0.78), catBodyMat);
-  torso.position.set(0, 0.47, -0.08);
+  // Sculpted faceted sandy-beige low-poly barrel torso (matching reference image!)
+  // Built as a 7-sided lofted lathe rotated along Z so every polygonal facet is crisp
+  const torsoPts = [
+    new THREE.Vector2(0.01, -0.56),
+    new THREE.Vector2(0.24, -0.50),
+    new THREE.Vector2(0.34, -0.34),
+    new THREE.Vector2(0.36, -0.06),
+    new THREE.Vector2(0.33,  0.22),
+    new THREE.Vector2(0.25,  0.40),
+    new THREE.Vector2(0.01,  0.44),
+  ];
+  const torsoGeo = new THREE.LatheGeometry(torsoPts, 7);
+  torsoGeo.rotateX(Math.PI / 2);
+  torsoGeo.scale(1.08, 0.94, 1.04);
+  const torso = new THREE.Mesh(torsoGeo, catFurMat);
+  torso.position.set(0, 0.52, -0.05);
   bodyGroup.add(torso);
 
-  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.26), catBodyMat);
-  chest.position.set(0, 0.50, 0.30);
-  bodyGroup.add(chest);
-
-  const haunch = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.36, 0.34), catDarkMat);
-  haunch.position.set(0, 0.46, -0.36);
-  bodyGroup.add(haunch);
-
-  // Neck block connecting torso to the low-poly head
-  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.26, 0.22), catBodyMat);
-  neck.position.set(0, 0.66, 0.36);
+  // Smooth faceted collar neck connecting torso to head
+  const neckGeo = new THREE.CylinderGeometry(0.22, 0.27, 0.26, 7);
+  const neck = new THREE.Mesh(neckGeo, catFurMat);
+  neck.position.set(0, 0.68, 0.30);
+  neck.rotation.x = 0.22;
   bodyGroup.add(neck);
 
-  // 4 articulated voxel legs (pivot at hip/shoulder)
+  // 4 chunky low-poly legs with cute forward-projecting notched paw toes!
   const legs = {};
-  function addLeg(name, lx, lz, dark) {
+  function addLeg(name, lx, lz, shade) {
     const pivot = new THREE.Group();
     pivot.position.set(lx, 0.36, lz);
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.34, 0.15), dark ? catDarkMat : catBodyMat);
-    leg.position.set(0, -0.16, 0);
+    const mat = shade ? catFurShadeMat : catFurMat;
+    // Slightly tapered chunky leg column
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.088, 0.32, 6), mat);
+    leg.position.set(0, -0.15, 0);
     pivot.add(leg);
-    const paw = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.08, 0.20), catDarkMat);
-    paw.position.set(0, -0.32, 0.025);
-    pivot.add(paw);
+    // Forward-projecting chunky paw block with dual notched toes
+    const pawBase = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.09, 0.14), mat);
+    pawBase.position.set(0, -0.315, 0.015);
+    pivot.add(pawBase);
+    for (const tx of [-0.044, 0.044]) {
+      const toe = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.082, 0.095), mat);
+      toe.position.set(tx, -0.319, 0.085);
+      pivot.add(toe);
+    }
     bodyGroup.add(pivot);
     legs[name] = pivot;
   }
-  addLeg('fl', -0.16, 0.26, false);
-  addLeg('fr', 0.16, 0.26, false);
-  addLeg('bl', -0.18, -0.38, true);
-  addLeg('br', 0.18, -0.38, true);
+  addLeg('fl', -0.20, 0.25, false);
+  addLeg('fr',  0.20, 0.25, false);
+  addLeg('bl', -0.21, -0.34, true);
+  addLeg('br',  0.21, -0.34, true);
 
-  // Animated 3-segment voxel tail
+  // Thick upright curved faceted low-poly tail sweeping up from the rump
   const tailPivot = new THREE.Group();
-  tailPivot.position.set(0, 0.56, -0.52);
+  tailPivot.position.set(0, 0.58, -0.48);
   bodyGroup.add(tailPivot);
-  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.26), catDarkMat);
-  t1.position.set(0, 0.04, -0.12);
-  tailPivot.add(t1);
-  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.24, 0.10), catBodyMat);
-  t2.position.set(0, 0.16, -0.24);
-  tailPivot.add(t2);
-  const t3 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.09), catDarkMat);
-  t3.position.set(0, 0.32, -0.28);
-  t3.rotation.x = -0.35;
-  tailPivot.add(t3);
+  const tailSegs = [
+    [0.082, 0.092, 0.18, 0, 0.06, -0.06, -0.55],
+    [0.074, 0.082, 0.20, 0, 0.21, -0.14, -0.22],
+    [0.066, 0.074, 0.20, 0, 0.38, -0.17,  0.02],
+    [0.056, 0.066, 0.18, 0, 0.54, -0.16,  0.16],
+  ];
+  for (const [rt, rb, h, x, y, z, rx] of tailSegs) {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, 5), catFurMat);
+    seg.position.set(x, y, z);
+    seg.rotation.x = rx;
+    tailPivot.add(seg);
+  }
 
-  // Attach exact low-poly head
+  // Attach sculpted Yaju Senpai head with dark curly hair + cat ears
   const { headGroup, faceMat } = buildExactLowPolyCatHead();
-  headGroup.position.set(0, 0.98, 0.40);
+  headGroup.position.set(0, 0.98, 0.39);
   catRoot.add(headGroup);
 
   // Trick pivot: rotate around the middle of the body so flips don't sink through the rug
@@ -2398,10 +2369,10 @@
 
     if (state.headPop > 0) {
       state.headPop = Math.max(0, state.headPop - dt * 5.5);
-      const s = 0.36 * (1.0 + Math.sin(state.headPop * Math.PI) * 0.11);
+      const s = 0.38 * (1.0 + Math.sin(state.headPop * Math.PI) * 0.11);
       headGroup.scale.set(s, s * (1.0 - Math.sin(state.headPop * Math.PI) * 0.06), s);
     } else {
-      headGroup.scale.setScalar(0.36);
+      headGroup.scale.setScalar(0.38);
     }
 
     // 6. Feather wand spring motion
@@ -2510,7 +2481,7 @@
   renderHud();
   renderHotbar();
   updateToolVisibility();
-  setExpression('squint');
+  setExpression('deadpan');
   state.subtitleFull = '那逗猫棒甩的和大风车一样，真就不把我当人了呗';
   state.subtitleShown = state.subtitleFull;
   state.subtitleIdx = state.subtitleFull.length;

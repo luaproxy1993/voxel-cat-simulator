@@ -6,18 +6,18 @@ const xmasRoomJs = fs.readFileSync('/workspace/cat-sim-demo/xmas_room.js', 'utf8
 const xmasBgmJs = fs.readFileSync('/workspace/cat-sim-demo/xmas_bgm.js', 'utf8');
 const gameJs = fs.readFileSync('/workspace/cat-sim-demo/game.js', 'utf8');
 
-function b64Png(p) {
-  return 'data:image/png;base64,' + fs.readFileSync(p).toString('base64');
+function b64Img(p, mime = 'image/jpeg') {
+  return 'data:' + mime + ';base64,' + fs.readFileSync(p).toString('base64');
 }
 
 const texturesB64 = {
-  squint:  b64Png('/workspace/cat-sim-concept/textures/face_01_exact_96.png'),
-  yell:    b64Png('/workspace/cat-sim-concept/textures/face_02_exact_96.png'),
-  bliss:   b64Png('/workspace/cat-sim-concept/textures/face_03_exact_96.png'),
-  deadpan: b64Png('/workspace/cat-sim-concept/textures/face_04_exact_96.png'),
-  smirk:   b64Png('/workspace/cat-sim-concept/textures/face_05_exact_96.png'),
-  shocked: b64Png('/workspace/cat-sim-concept/textures/face_06_exact_96.png'),
-  fur:     b64Png('/workspace/cat-sim-concept/lowpoly/exact/fur.png'),
+  squint:  b64Img('/workspace/cat-sim-demo/textures_v2/face_squint_256.jpg'),
+  yell:    b64Img('/workspace/cat-sim-demo/textures_v2/face_yell_256.jpg'),
+  bliss:   b64Img('/workspace/cat-sim-demo/textures_v2/face_bliss_256.jpg'),
+  deadpan: b64Img('/workspace/cat-sim-demo/textures_v2/face_deadpan_256.jpg'),
+  smirk:   b64Img('/workspace/cat-sim-demo/textures_v2/face_smirk_256.jpg'),
+  shocked: b64Img('/workspace/cat-sim-demo/textures_v2/face_shocked_256.jpg'),
+  fur:     b64Img('/workspace/cat-sim-demo/textures_v2/fur_sand_128.jpg'),
 };
 
 const html = `<!DOCTYPE html>

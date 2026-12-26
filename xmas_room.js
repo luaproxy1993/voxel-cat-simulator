@@ -1570,6 +1570,456 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
   enableShadow(bagGroup, true, true);
 
   // --------------------------------------------------------------------------
+  // 13b. LUSH LEFT & RIGHT SIDE WALL + CORNER CHRISTMAS VIGNETTES
+  // --------------------------------------------------------------------------
+  // Shared helper textures for holiday art prints
+  const artReindeerTex = makeCanvasTex(256, 320, (ctx, w, h) => {
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, '#10203e'); g.addColorStop(0.65, '#274775'); g.addColorStop(1, '#d9b589');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    // Stars & snow
+    const rnd = seededRand(1212);
+    for (let i = 0; i < 55; i++) {
+      ctx.fillStyle = i % 5 === 0 ? '#fff2c4' : 'rgba(240,248,255,0.85)';
+      ctx.beginPath(); ctx.arc(rnd() * w, rnd() * h * 0.72, i % 7 === 0 ? 2 : 1.1, 0, Math.PI * 2); ctx.fill();
+    }
+    // Snowy hills
+    ctx.fillStyle = '#dce6f4';
+    ctx.beginPath(); ctx.moveTo(0, 228); ctx.quadraticCurveTo(128, 195, 256, 232); ctx.lineTo(256, 320); ctx.lineTo(0, 320); ctx.fill();
+    // Stylized golden-brown stag silhouette
+    ctx.fillStyle = '#3b2012';
+    ctx.fillRect(102, 185, 52, 26); // body
+    ctx.fillRect(104, 208, 8, 36); ctx.fillRect(144, 208, 8, 36); // legs
+    ctx.fillRect(142, 152, 14, 40); // neck
+    ctx.beginPath(); ctx.ellipse(158, 150, 14, 9, -0.2, 0, Math.PI * 2); ctx.fill(); // head
+    ctx.strokeStyle = '#3b2012'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(152, 142); ctx.lineTo(142, 118); ctx.moveTo(147, 130); ctx.lineTo(136, 124);
+    ctx.moveTo(156, 142); ctx.lineTo(168, 118); ctx.moveTo(162, 130); ctx.lineTo(174, 124); ctx.stroke();
+    // Red festive scarf on stag
+    ctx.fillStyle = '#c42626'; ctx.fillRect(140, 166, 18, 7);
+    // Side pines
+    ctx.fillStyle = '#153a26';
+    for (const [tx, ty, s] of [[40, 240, 1.1], [214, 244, 1.2]]) {
+      ctx.beginPath(); ctx.moveTo(tx, ty - 70 * s); ctx.lineTo(tx - 24 * s, ty); ctx.lineTo(tx + 24 * s, ty); ctx.closePath(); ctx.fill();
+    }
+  }, { repeat: [1, 1] });
+
+  const artHollyTex = makeCanvasTex(256, 320, (ctx, w, h) => {
+    ctx.fillStyle = '#f3e7cf'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#b98b3c'; ctx.lineWidth = 8; ctx.strokeRect(14, 14, w - 28, h - 28);
+    ctx.strokeStyle = '#7b1d1c'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, w - 48, h - 48);
+    // Painted Christmas tree illustration
+    const cx = w / 2;
+    for (let t = 0; t < 4; t++) {
+      ctx.fillStyle = t % 2 ? '#1c5b34' : '#256e40';
+      const tw = 74 - t * 14, by = 240 - t * 38;
+      ctx.beginPath(); ctx.moveTo(cx, by - 54); ctx.lineTo(cx - tw, by); ctx.lineTo(cx + tw, by); ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = '#5c331c'; ctx.fillRect(cx - 10, 240, 20, 26);
+    ctx.fillStyle = '#e8b648';
+    ctx.beginPath(); ctx.arc(cx, 72, 11, 0, Math.PI * 2); ctx.fill();
+    for (const [ox, oy, c] of [[cx - 22, 140, '#c42626'], [cx + 20, 152, '#e8b648'], [cx - 32, 192, '#e8b648'], [cx + 12, 196, '#c42626'], [cx - 10, 224, '#c42626'], [cx + 34, 222, '#e8b648']]) {
+      ctx.fillStyle = c; ctx.beginPath(); ctx.arc(ox, oy, 7, 0, Math.PI * 2); ctx.fill();
+    }
+  }, { repeat: [1, 1] });
+
+  function buildArtFrame(w, h, tex) {
+    const fg = new THREE.Group();
+    fg.add(new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, h + 0.14, 0.055), matBrass));
+    fg.add(new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, h + 0.05, 0.062), matCreamTrim));
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 }));
+    p.position.z = 0.034; fg.add(p);
+    return fg;
+  }
+
+  function buildWallSconce(parent, x, y, z, rotY) {
+    const sc = new THREE.Group();
+    sc.position.set(x, y, z);
+    sc.rotation.y = rotY;
+    const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.03, 12), matBrass);
+    plate.rotation.x = Math.PI / 2; sc.add(plate);
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.18, 8), matBrass);
+    arm.rotation.x = Math.PI / 2; arm.position.z = 0.09; sc.add(arm);
+    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.035, 0.05, 10), matBrass);
+    cup.position.set(0, 0.01, 0.17); sc.add(cup);
+    const globe = new THREE.Mesh(
+      new THREE.SphereGeometry(0.105, 12, 10),
+      new THREE.MeshStandardMaterial({ color: 0xfff3d4, emissive: 0xffb858, emissiveIntensity: 1.5, roughness: 0.25 })
+    );
+    globe.position.set(0, 0.09, 0.17); sc.add(globe);
+    addGlowSprite(sc, 0, 0.09, 0.19, 0.72, 0xffcc72, 0.58);
+    parent.add(sc);
+    return sc;
+  }
+
+  function buildPoinsettia(parent, x, z) {
+    const pg = new THREE.Group();
+    pg.position.set(x, 0, z);
+    const pot = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.20, 0.14, 0.28, 14),
+      new THREE.MeshStandardMaterial({ color: 0x8f1e24, roughness: 0.35, metalness: 0.12 })
+    );
+    pot.position.y = 0.14; pg.add(pot);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.20, 0.018, 8, 18), matBrass);
+    rim.rotation.x = Math.PI / 2; rim.position.y = 0.28; pg.add(rim);
+    // Green base leaves + crimson poinsettia star petals
+    const leafGeo = new THREE.ConeGeometry(0.10, 0.22, 5);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      const gl = new THREE.Mesh(leafGeo, matPine1);
+      gl.position.set(Math.cos(a) * 0.14, 0.33, Math.sin(a) * 0.14);
+      gl.rotation.set(Math.sin(a) * 1.1, 0, -Math.cos(a) * 1.1);
+      pg.add(gl);
+    }
+    const matPetal = new THREE.MeshStandardMaterial({ color: 0xd41c24, roughness: 0.55 });
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.3;
+      const pet = new THREE.Mesh(leafGeo, matPetal);
+      pet.scale.set(0.85, 0.85, 0.55);
+      pet.position.set(Math.cos(a) * 0.11, 0.42 + (i % 2) * 0.04, Math.sin(a) * 0.11);
+      pet.rotation.set(Math.sin(a) * 0.95, 0, -Math.cos(a) * 0.95);
+      pg.add(pet);
+    }
+    const center = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), matBrass);
+    center.position.y = 0.46; pg.add(center);
+    enableShadow(pg, true, true);
+    parent.add(pg);
+  }
+
+  function buildGiftCluster(parent, specs) {
+    for (const [gx, gz, gw, gh, gd, rot, boxCol, ribCol] of specs) {
+      const gg = new THREE.Group();
+      gg.position.set(gx, gh / 2, gz);
+      gg.rotation.y = rot;
+      const bMat = new THREE.MeshStandardMaterial({ color: boxCol, roughness: 0.38, metalness: 0.16 });
+      const rMat = new THREE.MeshStandardMaterial({ color: ribCol, roughness: 0.24, metalness: 0.62 });
+      const box = new THREE.Mesh(new THREE.BoxGeometry(gw, gh, gd), bMat);
+      box.castShadow = true; box.receiveShadow = true; gg.add(box);
+      gg.add(new THREE.Mesh(new THREE.BoxGeometry(gw * 0.15, gh + 0.015, gd + 0.015), rMat));
+      gg.add(new THREE.Mesh(new THREE.BoxGeometry(gw + 0.015, gh + 0.015, gd * 0.15), rMat));
+      const bow = new THREE.Mesh(new THREE.TorusKnotGeometry(0.042, 0.013, 20, 6), rMat);
+      bow.position.y = gh / 2 + 0.028; bow.scale.set(1.2, 0.65, 1.2);
+      gg.add(bow);
+      parent.add(gg);
+    }
+  }
+
+  // ---- A. BACK-LEFT CORNER: TALL BUILT-IN WALNUT HOLIDAY BOOKSHELF ----
+  const shelfGroup = new THREE.Group();
+  shelfGroup.position.set(-3.82, 0, -3.62);
+  roomGroup.add(shelfGroup);
+  const shW = 1.62, shH = 3.55, shD = 0.52;
+  const shBack = new THREE.Mesh(new THREE.BoxGeometry(shW, shH, 0.04), matDarkBeam);
+  shBack.position.set(0, shH / 2, -shD / 2 + 0.02); shelfGroup.add(shBack);
+  for (const sx of [-shW / 2 + 0.04, shW / 2 - 0.04]) {
+    const side = new THREE.Mesh(new THREE.BoxGeometry(0.08, shH, shD), matWalnut);
+    side.position.set(sx, shH / 2, 0); shelfGroup.add(side);
+  }
+  const shCrown = new THREE.Mesh(new THREE.BoxGeometry(shW + 0.14, 0.14, shD + 0.10), matWalnut);
+  shCrown.position.set(0, shH + 0.05, 0.03); shelfGroup.add(shCrown);
+  const shBase = new THREE.Mesh(new THREE.BoxGeometry(shW + 0.08, 0.16, shD + 0.06), matWalnut);
+  shBase.position.set(0, 0.08, 0.02); shelfGroup.add(shBase);
+  const shelfYs = [0.68, 1.32, 1.96, 2.60, 3.22];
+  for (const sy of shelfYs) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(shW - 0.08, 0.05, shD - 0.04), matWalnut);
+    plank.position.set(0, sy, 0); shelfGroup.add(plank);
+  }
+
+  // Batch colorful cloth-bound books on all 5 shelves in ONE InstancedMesh
+  const bookMatrices = [];
+  const bookColors = [];
+  const bkPalette = [0x8c2024, 0x1b5434, 0x1f3a66, 0xc9963b, 0x6b2f48, 0x8f4d24, 0x2d5e58, 0x4b2e5e];
+  const bkRnd = seededRand(1515);
+  const bkDum = new THREE.Object3D();
+  const bkCol = new THREE.Color();
+  const bookRowYs = [0.16, 0.71, 1.35, 1.99, 2.63];
+  for (let row = 0; row < bookRowYs.length; row++) {
+    let bx = -shW / 2 + 0.14;
+    const maxX = row === 2 ? 0.12 : (shW / 2 - 0.16); // leave room on middle shelf for glowing lantern & snowman
+    while (bx < maxX) {
+      const bw = 0.055 + bkRnd() * 0.042;
+      const bh = 0.28 + bkRnd() * 0.16;
+      const bd = 0.26 + bkRnd() * 0.08;
+      const tilt = bkRnd() > 0.85 ? (bkRnd() - 0.5) * 0.22 : 0;
+      bkDum.position.set(bx + bw / 2, bookRowYs[row] + bh / 2, 0.04);
+      bkDum.rotation.set(0, 0, tilt);
+      bkDum.scale.set(bw, bh, bd);
+      bkDum.updateMatrix();
+      bookMatrices.push(bkDum.matrix.clone());
+      bookColors.push(bkPalette[(bkRnd() * bkPalette.length) | 0]);
+      bx += bw + 0.012 + (bkRnd() > 0.8 ? 0.03 : 0);
+    }
+  }
+  const booksInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: 0.62 }), bookMatrices.length);
+  for (let i = 0; i < bookMatrices.length; i++) {
+    booksInst.setMatrixAt(i, bookMatrices[i]);
+    booksInst.setColorAt(i, bkCol.setHex(bookColors[i]));
+  }
+  shelfGroup.add(booksInst);
+
+  // Glowing mini brass holiday lantern & cute snowman figurine on middle shelf
+  const lantern = new THREE.Group();
+  lantern.position.set(0.46, 1.35, 0.06);
+  lantern.add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.16), matBrass));
+  const lGlass = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.20, 0.12),
+    new THREE.MeshStandardMaterial({ color: 0xffe8b2, emissive: 0xffa638, emissiveIntensity: 1.8, roughness: 0.2 })
+  );
+  lGlass.position.y = 0.12; lantern.add(lGlass);
+  const lCap = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.08, 4), matBrass);
+  lCap.rotation.y = Math.PI / 4; lCap.position.y = 0.26; lantern.add(lCap);
+  addGlowSprite(lantern, 0, 0.14, 0.08, 0.52, 0xffbe55, 0.62);
+  shelfGroup.add(lantern);
+
+  // Cute Snowman + Mini Nutcracker on shelf 4
+  const snowman = new THREE.Group();
+  snowman.position.set(0.24, 1.35, 0.06);
+  const sm1 = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 8), matCreamKnit); sm1.position.y = 0.08; snowman.add(sm1);
+  const sm2 = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), matCreamKnit); sm2.position.y = 0.20; snowman.add(sm2);
+  const smScarf = new THREE.Mesh(new THREE.TorusGeometry(0.055, 0.015, 6, 12), matVelvetRed);
+  smScarf.rotation.x = Math.PI / 2; smScarf.position.y = 0.15; snowman.add(smScarf);
+  const smHat = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.07, 10), matIron);
+  smHat.position.y = 0.28; snowman.add(smHat);
+  shelfGroup.add(snowman);
+  enableShadow(shelfGroup, true, true);
+
+  // ---- B. LEFT SIDE WALL (x = -4.8): ART GALLERY + SCONCE + FIREWOOD BASKET + POINSETTIA + GIFTS ----
+  const leftArt1 = buildArtFrame(0.86, 1.06, artReindeerTex);
+  leftArt1.rotation.y = Math.PI / 2;
+  leftArt1.position.set(-4.74, 2.55, -2.05);
+  roomGroup.add(leftArt1);
+
+  const leftArt2 = buildArtFrame(0.86, 1.06, artHollyTex);
+  leftArt2.rotation.y = Math.PI / 2;
+  leftArt2.position.set(-4.74, 2.55, -0.35);
+  roomGroup.add(leftArt2);
+
+  buildWallSconce(roomGroup, -4.74, 2.65, -1.20, Math.PI / 2);
+  buildWallSconce(roomGroup, -4.74, 2.65, 0.65, Math.PI / 2);
+  const leftWallLight = new THREE.PointLight(0xffb862, 1.85, 6.2, 1.7);
+  leftWallLight.position.set(-4.15, 2.55, -1.15);
+  scene.add(leftWallLight);
+
+  // Woven wicker firewood & tartan throw blanket basket against left wall
+  const basket = new THREE.Group();
+  basket.position.set(-4.26, 0, -2.15);
+  const matWicker = new THREE.MeshStandardMaterial({ color: 0x8a5b32, bumpMap: fabricBump, bumpScale: 0.03, roughness: 0.88 });
+  const bskBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.26, 0.42, 16), matWicker);
+  bskBody.position.y = 0.21; basket.add(bskBody);
+  const bskRim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.025, 8, 20), matWicker);
+  bskRim.rotation.x = Math.PI / 2; bskRim.position.y = 0.42; basket.add(bskRim);
+  // Birch logs + rolled tartan blanket sticking out
+  const matBirch = new THREE.MeshStandardMaterial({ color: 0xded5c5, roughness: 0.82 });
+  for (let i = 0; i < 4; i++) {
+    const bl = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.50, 8), matBirch);
+    bl.position.set(-0.10 + (i % 2) * 0.14, 0.34, -0.06 + Math.floor(i / 2) * 0.12);
+    bl.rotation.set(0.22 * (i - 1.5), 0, 0.18 * (i % 2 ? 1 : -1));
+    basket.add(bl);
+  }
+  const rolledBlanket = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.46, 12), matPlaid);
+  rolledBlanket.position.set(0.14, 0.42, 0.10);
+  rolledBlanket.rotation.set(0.3, 0.2, -0.35);
+  basket.add(rolledBlanket);
+  enableShadow(basket, true, true);
+  roomGroup.add(basket);
+
+  // Potted poinsettia + festive gift stack on left wall
+  buildPoinsettia(roomGroup, -4.28, -0.95);
+  buildGiftCluster(roomGroup, [
+    [-4.26, -0.15, 0.42, 0.34, 0.38, 0.18, 0xb02226, 0xf2d178],
+    [-4.18, 0.34, 0.34, 0.26, 0.34, -0.25, 0x1e5c38, 0xf2e8d2],
+    [-4.28, 0.15, 0.24, 0.22, 0.24, 0.40, 0xd8a842, 0x8f1d22],
+  ]);
+
+  // ---- C. BACK-RIGHT CORNER: WREATH + HOLIDAY ART + GIFT & LANTERN STAND ----
+  const brArt = buildArtFrame(0.88, 1.08, artReindeerTex);
+  brArt.position.set(3.86, 2.25, -3.93);
+  roomGroup.add(brArt);
+  // Evergreen wreath above back-right art
+  const brWreath = new THREE.Group();
+  brWreath.position.set(3.86, 3.42, -3.90);
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    const lf = new THREE.Mesh(new THREE.DodecahedronGeometry(0.08, 0), i % 2 ? matPine1 : matPine2);
+    lf.position.set(Math.cos(a) * 0.26, Math.sin(a) * 0.26, 0);
+    brWreath.add(lf);
+  }
+  const brBow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.07), matVelvetRed);
+  brBow.position.set(0, -0.25, 0.06); brWreath.add(brBow);
+  roomGroup.add(brWreath);
+  buildGiftCluster(roomGroup, [
+    [3.85, -3.45, 0.48, 0.38, 0.44, 0.12, 0x1d5b38, 0xf2c85c],
+    [4.22, -3.22, 0.36, 0.52, 0.36, -0.22, 0xa82024, 0xf5ecd8],
+    [3.48, -3.30, 0.32, 0.26, 0.32, 0.35, 0x203b66, 0xe8c468],
+  ]);
+
+  // ---- D. RIGHT SIDE WALL (x = +4.8): WALNUT HOT-COCOA & COOKIE SIDEBOARD + GINGERBREAD HOUSE + MIRROR + SCONCES ----
+  const sb = new THREE.Group();
+  sb.position.set(4.36, 0, -0.65);
+  sb.rotation.y = -Math.PI / 2; // front faces -X into the room
+  roomGroup.add(sb);
+  const sbLen = 2.24, sbH = 0.84, sbD = 0.58;
+  // Turned walnut legs
+  for (const [lx, lz] of [[-1.02, 0.22], [1.02, 0.22], [-1.02, -0.22], [1.02, -0.22]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.024, 0.22, 10), matWalnut);
+    leg.position.set(lx, 0.11, lz); sb.add(leg);
+  }
+  const sbBody = new THREE.Mesh(new THREE.BoxGeometry(sbLen, 0.58, sbD), matWalnut);
+  sbBody.position.y = 0.51; sb.add(sbBody);
+  const sbTop = new THREE.Mesh(new THREE.BoxGeometry(sbLen + 0.08, 0.06, sbD + 0.06), matWalnut);
+  sbTop.position.y = sbH - 0.01; sb.add(sbTop);
+  // 4 drawers with brass pulls
+  for (let i = 0; i < 4; i++) {
+    const dx = -0.78 + i * 0.52;
+    const drw = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, 0.03), matDarkBeam);
+    drw.position.set(dx, 0.52, sbD / 2 + 0.01); sb.add(drw);
+    const pull = new THREE.Mesh(new THREE.SphereGeometry(0.026, 8, 8), matBrass);
+    pull.position.set(dx, 0.56, sbD / 2 + 0.04); sb.add(pull);
+  }
+  // Crimson-and-gold festive table runner draped over the sideboard
+  const runner = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.014, 0.36), matVelvetRed);
+  runner.position.set(0, sbH + 0.026, 0.02); sb.add(runner);
+  const runnerGold = new THREE.Mesh(new THREE.BoxGeometry(1.77, 0.012, 0.04), matBrass);
+  runnerGold.position.set(0, sbH + 0.028, 0.19); sb.add(runnerGold);
+
+  // (1) Cute Glowing Gingerbread House on the sideboard
+  const gb = new THREE.Group();
+  gb.position.set(-0.52, sbH + 0.03, 0.0);
+  const matGinger = new THREE.MeshStandardMaterial({ color: 0x9c5a28, roughness: 0.85 });
+  const matIcing = new THREE.MeshStandardMaterial({ color: 0xf7f2e8, roughness: 0.55 });
+  const gbBase = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.26, 0.32), matGinger);
+  gbBase.position.y = 0.13; gb.add(gbBase);
+  const gbRoof = new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.22, 4), matIcing);
+  gbRoof.rotation.y = Math.PI / 4; gbRoof.scale.set(1.12, 1.0, 0.95); gbRoof.position.y = 0.36; gb.add(gbRoof);
+  const gbWinMat = new THREE.MeshStandardMaterial({ color: 0xffe49e, emissive: 0xffa832, emissiveIntensity: 1.9 });
+  for (const wx of [-0.09, 0.09]) {
+    const gw = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.08, 0.02), gbWinMat);
+    gw.position.set(wx, 0.14, 0.16); gb.add(gw);
+  }
+  const gbDoor = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, 0.025), matVelvetRed);
+  gbDoor.position.set(0, 0.07, 0.162); gb.add(gbDoor);
+  addGlowSprite(gb, 0, 0.16, 0.22, 0.55, 0xffbe58, 0.52);
+  sb.add(gb);
+
+  // (2) Brass Platter with Cookies & Red-White Candy Canes
+  const platter = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.16, 0.025, 16), matBrass);
+  platter.position.set(0.06, sbH + 0.04, 0.06); sb.add(platter);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const ck = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.018, 10), matGinger);
+    ck.position.set(0.06 + Math.cos(a) * 0.09, sbH + 0.06, 0.06 + Math.sin(a) * 0.09);
+    sb.add(ck);
+  }
+  // Glass Snow Globe with tiny pine tree inside
+  const sgBase = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.10, 0.06, 14), matWalnut);
+  sgBase.position.set(0.46, sbH + 0.06, -0.02); sb.add(sgBase);
+  const sgTree = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.12, 7), matPine2);
+  sgTree.position.set(0.46, sbH + 0.15, -0.02); sb.add(sgTree);
+  const sgGlass = new THREE.Mesh(
+    new THREE.SphereGeometry(0.11, 14, 12),
+    new THREE.MeshStandardMaterial({ color: 0xe8f4ff, roughness: 0.08, metalness: 0.1, transparent: true, opacity: 0.38 })
+  );
+  sgGlass.position.set(0.46, sbH + 0.17, -0.02); sb.add(sgGlass);
+
+  // (3) 3 Staggered Flickering Pillar Candles on right end of sideboard
+  for (const [cx, cz, ch] of [[0.76, -0.04, 0.24], [0.88, 0.06, 0.17], [0.68, 0.08, 0.13]]) {
+    const pc = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, ch, 10), matCreamKnit);
+    pc.position.set(cx, sbH + 0.03 + ch / 2, cz); sb.add(pc);
+    const fl = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.06, 6), new THREE.MeshBasicMaterial({ color: 0xffe484 }));
+    fl.position.set(cx, sbH + 0.05 + ch, cz); sb.add(fl);
+    const sp = addGlowSprite(sb, cx, sbH + 0.06 + ch, cz, 0.34, 0xffc862, 0.65);
+    anim.candleFlames.push({ mesh: fl, sprite: sp, phase: cx * 7.1 + ch * 5 });
+  }
+  enableShadow(sb, true, true);
+
+  // Ornate Arched Gold-Framed Vintage Mirror above the sideboard + 2 flanking brass wall sconces
+  const mirror = new THREE.Group();
+  mirror.position.set(4.74, 2.38, -0.65);
+  mirror.rotation.y = -Math.PI / 2;
+  const mFrameRect = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.06, 0.06), matBrass);
+  mFrameRect.position.y = -0.14; mirror.add(mFrameRect);
+  const mFrameArch = new THREE.Mesh(new THREE.CylinderGeometry(0.57, 0.57, 0.06, 20), matBrass);
+  mFrameArch.rotation.x = Math.PI / 2; mFrameArch.position.y = 0.39; mirror.add(mFrameArch);
+  const matMirror = new THREE.MeshStandardMaterial({ color: 0xc2b29c, roughness: 0.08, metalness: 0.94 });
+  const mGlassRect = new THREE.Mesh(new THREE.PlaneGeometry(0.98, 0.96), matMirror);
+  mGlassRect.position.set(0, -0.14, 0.034); mirror.add(mGlassRect);
+  const mGlassArch = new THREE.Mesh(new THREE.CircleGeometry(0.49, 20), matMirror);
+  mGlassArch.position.set(0, 0.36, 0.034); mirror.add(mGlassArch);
+  roomGroup.add(mirror);
+
+  buildWallSconce(roomGroup, 4.74, 2.52, -1.78, -Math.PI / 2);
+  buildWallSconce(roomGroup, 4.74, 2.52, 0.48, -Math.PI / 2);
+  const rightWallLight = new THREE.PointLight(0xffb862, 1.85, 6.2, 1.7);
+  rightWallLight.position.set(4.15, 2.45, -0.65);
+  scene.add(rightWallLight);
+
+  // Potted poinsettia + luxury wrapped gifts beside the right sideboard
+  buildPoinsettia(roomGroup, 4.30, 0.98);
+  buildGiftCluster(roomGroup, [
+    [4.24, -2.18, 0.44, 0.34, 0.40, 0.20, 0xb82428, 0xf2d178],
+    [4.32, -2.62, 0.34, 0.26, 0.34, -0.28, 0x1e5c38, 0xf2e8d2],
+  ]);
+
+  // ---- E. CONTINUOUS EVERGREEN GARLAND + TWINKLING FAIRY LIGHTS ALONG BOTH SIDE WALLS ----
+  const sideTuftPts = [];
+  const sideLightPts = [];
+  // Left wall upper garland (x = -4.70, z from -3.8 to +2.0)
+  for (let i = 0; i < 24; i++) {
+    const u = i / 23;
+    const gz = -3.8 + u * 5.8;
+    const gy = 4.46 - Math.abs(Math.sin(u * Math.PI * 3)) * 0.26;
+    sideTuftPts.push([-4.68, gy, gz]);
+    if (i % 2 === 0) sideLightPts.push([-4.62, gy - 0.04, gz]);
+  }
+  // Right wall upper garland (x = +4.70, z from -3.8 to +2.0)
+  for (let i = 0; i < 24; i++) {
+    const u = i / 23;
+    const gz = -3.8 + u * 5.8;
+    const gy = 4.46 - Math.abs(Math.sin(u * Math.PI * 3)) * 0.26;
+    sideTuftPts.push([4.68, gy, gz]);
+    if (i % 2 === 0) sideLightPts.push([4.62, gy - 0.04, gz]);
+  }
+  // Bookshelf top garland along back-left corner
+  for (let i = 0; i < 10; i++) {
+    const u = i / 9;
+    const gx = -4.55 + u * 1.48;
+    sideTuftPts.push([gx, 3.66, -3.32]);
+    if (i % 2 === 0) sideLightPts.push([gx, 3.68, -3.26]);
+  }
+  const sideTuftInst = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.11, 0), matPine1, sideTuftPts.length);
+  const stDum = new THREE.Object3D();
+  for (let i = 0; i < sideTuftPts.length; i++) {
+    const [tx, ty, tz] = sideTuftPts[i];
+    stDum.position.set(tx, ty, tz);
+    stDum.scale.set(0.95, 0.78, 1.35);
+    stDum.rotation.set(i * 0.3, i * 0.5, 0);
+    stDum.updateMatrix();
+    sideTuftInst.setMatrixAt(i, stDum.matrix);
+  }
+  roomGroup.add(sideTuftInst);
+
+  const SL_N = sideLightPts.length;
+  const slPos = new Float32Array(SL_N * 3);
+  const slCol = new Float32Array(SL_N * 3);
+  const slBase = [];
+  const slPalette = [0xffe096, 0xff6b52, 0xfff3cc, 0x62d982];
+  for (let i = 0; i < SL_N; i++) {
+    slPos[i * 3] = sideLightPts[i][0];
+    slPos[i * 3 + 1] = sideLightPts[i][1];
+    slPos[i * 3 + 2] = sideLightPts[i][2];
+    const c = new THREE.Color(slPalette[i % slPalette.length]);
+    slBase.push(c);
+    slCol[i * 3] = c.r; slCol[i * 3 + 1] = c.g; slCol[i * 3 + 2] = c.b;
+  }
+  const slGeo = new THREE.BufferGeometry();
+  slGeo.setAttribute('position', new THREE.BufferAttribute(slPos, 3));
+  slGeo.setAttribute('color', new THREE.BufferAttribute(slCol, 3));
+  roomGroup.add(new THREE.Points(slGeo, new THREE.PointsMaterial({
+    map: glowSpriteTex, size: 0.28, vertexColors: true, transparent: true, opacity: 0.88,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  })));
+  anim.sideLights = { geo: slGeo, baseCols: slBase };
+
+  // --------------------------------------------------------------------------
   // 14. GOLDEN FLOATING DUST MOTES / BOKEH PARTICLES IN THE AIR
   // --------------------------------------------------------------------------
   const MOTE_N = 55;
@@ -1627,6 +2077,15 @@ window.buildLushChristmasRoom = function buildLushChristmasRoom(THREE, scene, re
       const base = anim.treePoints.baseCols;
       for (let i = 0; i < base.length; i++) {
         const k = anim.twinkle ? (0.42 + 0.58 * (0.5 + 0.5 * Math.sin(t * 3.4 + i * 0.65))) : 0.88;
+        colAttr.setXYZ(i, base[i].r * k, base[i].g * k, base[i].b * k);
+      }
+      colAttr.needsUpdate = true;
+    }
+    if (anim.sideLights) {
+      const colAttr = anim.sideLights.geo.attributes.color;
+      const base = anim.sideLights.baseCols;
+      for (let i = 0; i < base.length; i++) {
+        const k = 0.50 + 0.50 * (0.5 + 0.5 * Math.sin(t * 2.8 + i * 0.6));
         colAttr.setXYZ(i, base[i].r * k, base[i].g * k, base[i].b * k);
       }
       colAttr.needsUpdate = true;

@@ -1896,7 +1896,7 @@
   // ========================
   // 10b. HORIZONTAL SWIPE ROOM PANNING
   // ========================
-  const PAN_LIMIT = 0.34;
+  const PAN_LIMIT = 0.44;
   const pan = { angle: 0, vel: 0, dragging: false, moved: false, allowed: false, startX: 0, startY: 0, lastX: 0, lastT: 0, pending: null, startUpper: false };
   const recenterBtn = document.getElementById('recenterBtn');
   const panTip = document.getElementById('panTip');

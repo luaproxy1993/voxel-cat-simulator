@@ -1,0 +1,2185 @@
+
+(() => {
+  'use strict';
+
+  const DIALOGUE = (() => {
+    const codes = { s: 'squint', y: 'yell', b: 'bliss', d: 'deadpan', m: 'smirk', k: 'shocked' };
+    const out = {};
+    const pack = window.__DIALOGUE_PACK__ || {};
+    for (const k of Object.keys(pack)) {
+      const lines = [];
+      for (const row of pack[k].split('\n')) {
+        if (!row) continue;
+        const flagship = row[0] === '*';
+        const body = flagship ? row.slice(1) : row;
+        lines.push({ text: body.slice(2), expr: codes[body[0]] || 'squint', flagship });
+      }
+      out[k] = { lines };
+    }
+    return out;
+  })();
+  const TEXTURES_B64 = window.__TEXTURES_B64__;
+
+  const EXPR_META = {
+    squint:  { cn: '嫌弃眯眼', wave: 'sawtooth', baseFreq: 215, jitter: 26, rate: 56, filter: 1500 },
+    yell:    { cn: '暴躁大叫', wave: 'square',   baseFreq: 395, jitter: 75, rate: 36, filter: 2400 },
+    bliss:   { cn: '吃爽升天', wave: 'sine',     baseFreq: 290, jitter: 55, rate: 70, filter: 1800 },
+    deadpan: { cn: '死鱼眼',   wave: 'triangle', baseFreq: 155, jitter: 10, rate: 64, filter: 950  },
+    smirk:   { cn: '邪魅坏笑', wave: 'sawtooth', baseFreq: 265, jitter: 48, rate: 48, filter: 1750 },
+    shocked: { cn: '瞳孔地震', wave: 'square',   baseFreq: 460, jitter: 95, rate: 40, filter: 2600 },
+  };
+
+  // ========================
+  // 1. STATE & SHUFFLE BAGS
+  // ========================
+  const state = {
+    mood: 62,
+    hunger: 68,
+    irritation: 12,
+    expr: 'squint',
+    activeTab: 'toys',
+    activeToy: 'wand',
+    muted: false,
+    location: 'rug', // 'rug' | 'box' | 'tree'
+    tvOn: false,
+    lampOn: true,
+    petStreak: 0,
+    lastPetTime: 0,
+    lastActionTime: 0,
+    lastToolUsed: '',
+    lastComboTime: 0,
+    laserHoldTime: 0,
+    laserActive: false,
+    catnipTrip: 0,
+    idleTimer: 9,
+    bags: {},
+    lastLineByCat: {},
+    subtitleFull: '',
+    subtitleShown: '',
+    subtitleIdx: 0,
+    subtitleTimer: 0,
+    subtitleRate: 56,
+    headPop: 0,
+    shakeTime: 0,
+    shakeAmp: 0,
+  };
+
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+  // Shuffle-bag anti-repeat. Flagship hand-written lines are front-loaded: the first draws
+  // of each pool come from the flagship bag, then draws mix the full expanded pool.
+  const FLAGSHIP_FRONT = 6;
+  function shuffleIdx(indices) {
+    for (let i = indices.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [indices[i], indices[j]] = [indices[j], indices[i]];
+    }
+    return indices;
+  }
+  function pickLine(cat) {
+    const pool = DIALOGUE[cat]?.lines;
+    if (!pool || !pool.length) return { text: '……', expr: 'deadpan', mood: '' };
+    state.flagDraws = state.flagDraws || {};
+    state.flagBags = state.flagBags || {};
+    const drawn = state.flagDraws[cat] || 0;
+    if (drawn < FLAGSHIP_FRONT) {
+      if (!state.flagBags[cat] || state.flagBags[cat].length === 0) {
+        state.flagBags[cat] = shuffleIdx(pool.map((l, i) => (l.flagship ? i : -1)).filter(i => i >= 0));
+      }
+      if (state.flagBags[cat].length) {
+        state.flagDraws[cat] = drawn + 1;
+        const idx = state.flagBags[cat].pop();
+        state.lastLineByCat[cat] = idx;
+        return pool[idx];
+      }
+    }
+    if (!state.bags[cat] || state.bags[cat].length === 0) {
+      const indices = shuffleIdx(pool.map((_, i) => i));
+      if (indices.length > 1 && indices[indices.length - 1] === state.lastLineByCat[cat]) {
+        [indices[0], indices[indices.length - 1]] = [indices[indices.length - 1], indices[0]];
+      }
+      state.bags[cat] = indices;
+    }
+    const idx = state.bags[cat].pop();
+    state.lastLineByCat[cat] = idx;
+    return pool[idx];
+  }
+
+  // ========================
+  // 2. WEB AUDIO ANIMALESE + SFX
+  // ========================
+  let audioCtx = null;
+  let tvNoiseNode = null;
+  let tvGainNode = null;
+
+  function ensureAudio() {
+    if (state.muted) return null;
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    return audioCtx;
+  }
+
+  function playAnimaleseSyllable(ch, exprKey) {
+    if (state.muted) return;
+    if (!ch || /[\s，。！？、…—\-.,!?~]/.test(ch)) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const m = EXPR_META[exprKey] || EXPR_META.squint;
+    const now = ctx.currentTime;
+    const code = ch.charCodeAt(0);
+    const hash = ((code * 2654435761) >>> 0) % 100 / 100;
+    const freq = Math.max(85, m.baseFreq + (hash * 2 - 1) * m.jitter + (Math.random() - 0.5) * 14);
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = m.wave;
+    osc.frequency.setValueAtTime(freq, now);
+    if (exprKey === 'bliss') {
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.18, now + 0.065);
+    } else if (exprKey === 'yell' || exprKey === 'shocked') {
+      osc.frequency.exponentialRampToValueAtTime(freq * (0.85 + Math.random() * 0.35), now + 0.045);
+    } else {
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.94, now + 0.05);
+    }
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(m.filter, now);
+    filter.Q.value = exprKey === 'yell' ? 4.5 : 2.2;
+
+    const dur = exprKey === 'yell' ? 0.052 : 0.068;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur + 0.01);
+  }
+
+  function playSfx(type) {
+    if (state.muted) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    if (type === 'clang') {
+      [520, 810, 1290].forEach((f, idx) => {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = idx === 0 ? 'triangle' : 'square';
+        o.frequency.setValueAtTime(f, now);
+        o.frequency.exponentialRampToValueAtTime(f * 0.92, now + 0.32);
+        g.gain.setValueAtTime(0.06 / (idx + 1), now);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(now); o.stop(now + 0.35);
+      });
+    } else if (type === 'crinkle') {
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 0.22, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = (Math.random() * 2 - 1) * (Math.sin(i * 0.04) > 0 ? 1 : 0.3);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 3400; bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+      src.start(now);
+    } else if (type === 'switch') {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'square';
+      o.frequency.setValueAtTime(900, now);
+      o.frequency.setValueAtTime(420, now + 0.02);
+      g.gain.setValueAtTime(0.06, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now); o.stop(now + 0.06);
+    } else if (type === 'eat') {
+      for (let k = 0; k < 3; k++) {
+        const t = now + k * 0.11;
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(220 + k * 35, t);
+        o.frequency.exponentialRampToValueAtTime(110, t + 0.07);
+        g.gain.setValueAtTime(0.07, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t); o.stop(t + 0.09);
+      }
+    } else if (type === 'hop') {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(150, now);
+      o.frequency.exponentialRampToValueAtTime(340, now + 0.12);
+      g.gain.setValueAtTime(0.065, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(now); o.stop(now + 0.15);
+    } else if (type === 'whoosh') {
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 0.14, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'bandpass';
+      lp.frequency.setValueAtTime(600, now);
+      lp.frequency.exponentialRampToValueAtTime(1900, now + 0.12);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.07, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+      src.connect(lp); lp.connect(g); g.connect(ctx.destination);
+      src.start(now);
+    }
+  }
+
+  function updateTvAudio() {
+    if (!state.tvOn || state.muted) {
+      if (tvNoiseNode) { try { tvNoiseNode.stop(); } catch (_) {} tvNoiseNode = null; }
+      return;
+    }
+    const ctx = ensureAudio();
+    if (!ctx || tvNoiseNode) return;
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 1.0, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.value = 0.018;
+    src.connect(bp); bp.connect(g); g.connect(ctx.destination);
+    src.start();
+    tvNoiseNode = src;
+    tvGainNode = g;
+  }
+
+  // ========================
+  // 3. HI-DPI PBR THREE.JS SCENE SETUP (CINEMA-GRADE CHRISTMAS LIVING ROOM)
+  // ========================
+  const canvas = document.getElementById('glCanvas');
+  const viewportEl = canvas.parentElement;
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const BASE_FOV = 46;
+  const camera = new THREE.PerspectiveCamera(BASE_FOV, 9 / 16, 0.1, 45);
+  camera.position.set(0.0, 2.28, 7.95);
+  camera.lookAt(0, 1.44, -1.6);
+  const camFollow = new THREE.Vector3(0, 0, 0);
+
+  function resizeRenderer() {
+    const w = Math.max(320, viewportEl ? viewportEl.clientWidth : 450);
+    const h = Math.max(560, viewportEl ? viewportEl.clientHeight : 800);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  resizeRenderer();
+  window.addEventListener('resize', resizeRenderer);
+
+  // ========================
+  // 4. EMBEDDED YAJU SENPAI CAT FACE & FUR TEXTURES (100% PRESERVED)
+  // ========================
+  const faceTextures = {};
+  const exprKeys = ['squint', 'yell', 'bliss', 'deadpan', 'smirk', 'shocked'];
+
+  function loadDataTex(dataUrl) {
+    const img = new Image();
+    img.src = dataUrl;
+    const tex = new THREE.Texture(img);
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    img.onload = () => { tex.needsUpdate = true; };
+    if (img.complete) tex.needsUpdate = true;
+    return tex;
+  }
+
+  for (const k of exprKeys) {
+    faceTextures[k] = loadDataTex(TEXTURES_B64[k]);
+  }
+  const furTex = loadDataTex(TEXTURES_B64.fur);
+
+  // ========================
+  // 5. BUILD LUSH CHRISTMAS LIVING ROOM (PBR + SOFT SHADOWS + PMREM)
+  // ========================
+  const room = window.buildLushChristmasRoom(THREE, scene, renderer);
+  const {
+    roomGroup, floorMesh, rugMesh, backWall, leftWall, rightWall,
+    deskGroup, lampGroup, lampBulbMat, treeGroup, tvGroup, tvScreenMat, tvTex, tvCtx, drawTvStatic,
+    boxGroup, bowlGroup, bagGroup, clickableProps,
+    hemiLight, keyLight, lampLight, tvLight, laserLight,
+  } = room;
+
+  // ========================
+  // 6. THE CAT: EXACT PORT OF render_head.py LOW-POLY FACETED HEAD + VOXEL BODY
+  // ========================
+  function buildExactLowPolyCatHead() {
+    const xs = [-1.18, -0.90, -0.58, -0.28, 0.0, 0.28, 0.58, 0.90, 1.18];
+    const ys = [ 1.12,  0.80,  0.48,  0.20, -0.06, -0.36, -0.66, -0.96];
+    const nx = xs.length, ny = ys.length;
+    const verts = [];
+
+    function zOf(x, y) {
+      const ax = Math.abs(x) / 1.18;
+      let z = 0.62 - 0.72 * Math.pow(ax, 1.55);
+      z += 0.18 * Math.exp(-((y - 0.50) ** 2) / 0.034) * Math.exp(-(x ** 2) / 0.70);
+      z += 0.10 * Math.exp(-(x ** 2) / 0.045) * Math.exp(-((y - 0.18) ** 2) / 0.10);
+      z += 0.22 * Math.exp(-(x ** 2) / 0.050) * Math.exp(-((y + 0.06) ** 2) / 0.040);
+      z += 0.18 * Math.exp(-((Math.abs(x) - 0.58) ** 2) / 0.045) * Math.exp(-((y + 0.02) ** 2) / 0.05);
+      z += 0.08 * Math.exp(-(x ** 2) / 0.18) * Math.exp(-((y + 0.70) ** 2) / 0.04);
+      z += 0.05 * Math.exp(-((Math.abs(x) - 0.28) ** 2) / 0.04) * Math.exp(-((y + 0.34) ** 2) / 0.05);
+      return z;
+    }
+
+    const idx = {};
+    for (let j = 0; j < ny; j++) {
+      for (let i = 0; i < nx; i++) {
+        let xx = xs[i];
+        const y = ys[j];
+        if (j === ny - 1) xx *= 0.78;
+        if (j === 0) xx *= 0.62;
+        if (j === 1 && Math.abs(xs[i]) > 1.0) xx *= 0.70;
+        if (j === 2 && Math.abs(xs[i]) > 1.0) xx *= 0.86;
+        if (j === ny - 2) xx *= 0.92;
+        idx[`${i},${j}`] = verts.length;
+        verts.push([xx, y, zOf(xx, y)]);
+      }
+    }
+
+    const frontTris = [];
+    const furTris = [];
+
+    for (let j = 0; j < ny - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = idx[`${i},${j}`];
+        const b = idx[`${i + 1},${j}`];
+        const c = idx[`${i + 1},${j + 1}`];
+        const d = idx[`${i},${j + 1}`];
+        if ((i + j) % 2 === 0) {
+          frontTris.push([a, d, b], [b, d, c]);
+        } else {
+          frontTris.push([a, d, c], [a, c, b]);
+        }
+      }
+    }
+
+    function addSide(col, sign) {
+      const frontIds = [];
+      const backIds = [];
+      for (let j = 0; j < ny; j++) {
+        const fid = idx[`${col},${j}`];
+        frontIds.push(fid);
+        const [x, y, z] = verts[fid];
+        backIds.push(verts.length);
+        verts.push([x * 0.92 + sign * 0.02, y * 0.96, z - 0.85]);
+      }
+      for (let j = 0; j < ny - 1; j++) {
+        const a = frontIds[j], b = frontIds[j + 1], c = backIds[j + 1], d = backIds[j];
+        if (sign < 0) furTris.push([a, d, b], [b, d, c]);
+        else furTris.push([a, b, d], [b, c, d]);
+      }
+      return backIds;
+    }
+    const leftBack = addSide(0, -1);
+    const rightBack = addSide(nx - 1, +1);
+
+    for (let j = 0; j < ny - 1; j++) {
+      furTris.push([leftBack[j], rightBack[j], leftBack[j + 1]]);
+      furTris.push([rightBack[j], rightBack[j + 1], leftBack[j + 1]]);
+    }
+
+    // Top skull
+    const topFront = [];
+    const topBack = [];
+    for (let i = 0; i < nx; i++) {
+      const fid = idx[`${i},0`];
+      topFront.push(fid);
+      const [x, y, z] = verts[fid];
+      topBack.push(verts.length);
+      verts.push([x * 0.9, y + 0.02, z - 0.85]);
+    }
+    for (let i = 0; i < nx - 1; i++) {
+      furTris.push([topFront[i], topFront[i + 1], topBack[i]]);
+      furTris.push([topFront[i + 1], topBack[i + 1], topBack[i]]);
+    }
+
+    // Tapered lower jaw
+    const jawTop = [];
+    const jawMid = [];
+    const jawBot = [];
+    for (let i = 0; i < nx; i++) {
+      const fid = idx[`${i},${ny - 1}`];
+      jawTop.push(fid);
+      const [x, y, z] = verts[fid];
+      const t = Math.abs(x) / 1.18;
+      jawMid.push(verts.length);
+      verts.push([x * 0.72, y - 0.22, z - 0.02 - 0.08 * t]);
+      jawBot.push(verts.length);
+      verts.push([x * 0.38, y - 0.40, z - 0.10]);
+    }
+    for (let i = 0; i < nx - 1; i++) {
+      furTris.push([jawTop[i], jawMid[i], jawTop[i + 1]], [jawTop[i + 1], jawMid[i], jawMid[i + 1]]);
+      furTris.push([jawMid[i], jawBot[i], jawMid[i + 1]], [jawMid[i + 1], jawBot[i], jawBot[i + 1]]);
+    }
+
+    // Symmetrical triangular cat ears (3D prism so solid from every angle)
+    function addEar(sign) {
+      const baseY = 0.86;
+      const pts = [
+        [sign * 0.42, baseY, 0.22],
+        [sign * 1.08, baseY - 0.02, 0.10],
+        [sign * 0.78, baseY + 0.78, 0.08],
+        [sign * 0.46, baseY, -0.18],
+        [sign * 1.02, baseY - 0.02, -0.22],
+        [sign * 0.76, baseY + 0.70, -0.16],
+      ];
+      const ids = pts.map(p => { const id = verts.length; verts.push(p); return id; });
+      const [a, b, c, d, e, f] = ids;
+      if (sign < 0) {
+        furTris.push([a, c, b], [d, e, f], [a, d, c], [c, d, f], [b, c, e], [c, f, e]);
+      } else {
+        furTris.push([a, b, c], [d, f, e], [a, c, d], [c, f, d], [b, e, c], [c, e, f]);
+      }
+    }
+    addEar(-1);
+    addEar(+1);
+
+    function makeGeo(tris, isFace) {
+      const pos = new Float32Array(tris.length * 9);
+      const uvs = new Float32Array(tris.length * 6);
+      for (let ti = 0; ti < tris.length; ti++) {
+        const tri = tris[ti];
+        for (let k = 0; k < 3; k++) {
+          const p = verts[tri[k]];
+          pos[ti * 9 + k * 3 + 0] = p[0];
+          pos[ti * 9 + k * 3 + 1] = p[1];
+          pos[ti * 9 + k * 3 + 2] = p[2];
+          if (isFace) {
+            const u = (p[0] + 1.28) / 2.56;
+            const v = 1.0 - (1.18 - p[1]) / 2.16;
+            uvs[ti * 6 + k * 2 + 0] = u;
+            uvs[ti * 6 + k * 2 + 1] = v;
+          } else {
+            uvs[ti * 6 + k * 2 + 0] = ((p[0] + 1.4) / 2.8) % 1;
+            uvs[ti * 6 + k * 2 + 1] = ((p[1] + 1.4) / 2.8) % 1;
+          }
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    const headGroup = new THREE.Group();
+    const faceMat = new THREE.MeshLambertMaterial({
+      map: faceTextures.squint,
+      emissive: 0xffe6c8,
+      emissiveMap: faceTextures.squint,
+      emissiveIntensity: 0.45,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    const furMat = new THREE.MeshLambertMaterial({
+      map: furTex,
+      flatShading: true,
+      side: THREE.DoubleSide,
+    });
+    const frontMesh = new THREE.Mesh(makeGeo(frontTris, true), faceMat);
+    const furMesh = new THREE.Mesh(makeGeo(furTris, false), furMat);
+    headGroup.add(frontMesh, furMesh);
+    headGroup.scale.setScalar(0.36);
+    return { headGroup, faceMat, frontMesh };
+  }
+
+  const catRoot = new THREE.Group();
+  const LOCATIONS = {
+    rug:  new THREE.Vector3(0.04, 0.026, 0.55),
+    box:  new THREE.Vector3(-1.55, 0.06, 1.15),
+    tree: new THREE.Vector3(-2.32, 1.40, 0.42),
+  };
+  catRoot.position.copy(LOCATIONS.rug);
+  scene.add(catRoot);
+
+  const catBodyMat = new THREE.MeshLambertMaterial({ map: furTex });
+  const catDarkMat = new THREE.MeshLambertMaterial({ map: furTex, color: 0xcc8844 });
+
+  const bodyGroup = new THREE.Group();
+  catRoot.add(bodyGroup);
+
+  // Voxel cat body: horizontal torso + haunches (standing/walking quadruped)
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.40, 0.78), catBodyMat);
+  torso.position.set(0, 0.47, -0.08);
+  bodyGroup.add(torso);
+
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 0.26), catBodyMat);
+  chest.position.set(0, 0.50, 0.30);
+  bodyGroup.add(chest);
+
+  const haunch = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.36, 0.34), catDarkMat);
+  haunch.position.set(0, 0.46, -0.36);
+  bodyGroup.add(haunch);
+
+  // Neck block connecting torso to the low-poly head
+  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.26, 0.22), catBodyMat);
+  neck.position.set(0, 0.66, 0.36);
+  bodyGroup.add(neck);
+
+  // 4 articulated voxel legs (pivot at hip/shoulder)
+  const legs = {};
+  function addLeg(name, lx, lz, dark) {
+    const pivot = new THREE.Group();
+    pivot.position.set(lx, 0.36, lz);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.34, 0.15), dark ? catDarkMat : catBodyMat);
+    leg.position.set(0, -0.16, 0);
+    pivot.add(leg);
+    const paw = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.08, 0.20), catDarkMat);
+    paw.position.set(0, -0.32, 0.025);
+    pivot.add(paw);
+    bodyGroup.add(pivot);
+    legs[name] = pivot;
+  }
+  addLeg('fl', -0.16, 0.26, false);
+  addLeg('fr', 0.16, 0.26, false);
+  addLeg('bl', -0.18, -0.38, true);
+  addLeg('br', 0.18, -0.38, true);
+
+  // Animated 3-segment voxel tail
+  const tailPivot = new THREE.Group();
+  tailPivot.position.set(0, 0.56, -0.52);
+  bodyGroup.add(tailPivot);
+  const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.26), catDarkMat);
+  t1.position.set(0, 0.04, -0.12);
+  tailPivot.add(t1);
+  const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.24, 0.10), catBodyMat);
+  t2.position.set(0, 0.16, -0.24);
+  tailPivot.add(t2);
+  const t3 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.18, 0.09), catDarkMat);
+  t3.position.set(0, 0.32, -0.28);
+  t3.rotation.x = -0.35;
+  tailPivot.add(t3);
+
+  // Attach exact low-poly head
+  const { headGroup, faceMat } = buildExactLowPolyCatHead();
+  headGroup.position.set(0, 0.98, 0.40);
+  catRoot.add(headGroup);
+
+  catRoot.userData.propId = 'cat';
+  // Body casts & receives soft shadows; low-poly faceted head casts shadow ONLY (no self-shadow acne on face!)
+  bodyGroup.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  headGroup.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = false; } });
+
+  // ========================
+  // 7. INTERACTIVE 3D TOYS, FIRST-PERSON FEEDING HAND & PARTICLES
+  // ========================
+  // A. Feather Wand (matches 01_main_gameplay_9x16.png!)
+  const wandGroup = new THREE.Group();
+  wandGroup.position.set(1.25, 1.85, 1.6);
+  wandGroup.scale.setScalar(0.72);
+  scene.add(wandGroup);
+  const wandStick = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.032, 1.5, 6),
+    new THREE.MeshLambertMaterial({ color: 0x3b3d42 })
+  );
+  wandStick.position.set(0.55, -0.45, 0);
+  wandStick.rotation.z = 0.65;
+  wandGroup.add(wandStick);
+  const wandCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.05, 0.045, 0.10, 6),
+    new THREE.MeshLambertMaterial({ color: 0xc29e65 })
+  );
+  wandCap.rotation.z = 0.65;
+  wandGroup.add(wandCap);
+  const featherGroup = new THREE.Group();
+  wandGroup.add(featherGroup);
+  const featherCols = [0xcfa46e, 0x8b6239, 0xdcc196, 0x5d4328];
+  for (let i = 0; i < 4; i++) {
+    const f = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.09, 0.02),
+      new THREE.MeshLambertMaterial({ color: featherCols[i] })
+    );
+    f.position.set(-0.18 - i * 0.02, 0.05 + (i - 1.5) * 0.07, (i - 1.5) * 0.03);
+    f.rotation.z = -0.35 + i * 0.28;
+    featherGroup.add(f);
+  }
+
+  // B. Laser Dot
+  const laserDot = new THREE.Mesh(
+    new THREE.SphereGeometry(0.085, 6, 6),
+    new THREE.MeshBasicMaterial({ color: 0xff1e1e })
+  );
+  laserDot.visible = false;
+  scene.add(laserDot);
+
+  // C. Crinkle Balls & Fake Roaches — instanced crowds (up to 100 each, overflow shrinks oldest)
+  const MAX_BALLS = 100, MAX_ROACHES = 100, CROWD_SLOTS = 116, DESPAWN_TIME = 0.7;
+  const crowdDummy = new THREE.Object3D();
+  const crowdColor = new THREE.Color();
+
+  // ---- Crinkle balls: one InstancedMesh ----
+  const ballMesh = new THREE.InstancedMesh(
+    new THREE.IcosahedronGeometry(1, 0),
+    new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.22, metalness: 0.88 }),
+    CROWD_SLOTS
+  );
+  ballMesh.castShadow = true;
+  ballMesh.receiveShadow = true;
+  ballMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  ballMesh.frustumCulled = false;
+  ballMesh.count = CROWD_SLOTS;
+  scene.add(ballMesh);
+  const BALL_R = 0.088;
+  const BALL_COLORS = [0xf5e9cc, 0xffd56b, 0xedf2f8, 0xf5b8c8, 0xbde6d4, 0xf6d89e];
+  const balls = [];
+  for (let i = 0; i < CROWD_SLOTS; i++) {
+    balls.push({ used: false, despawn: -1, seq: 0, x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0,
+      rx: 0, ry: 0, rz: 0, r: BALL_R, scale: 0, sleep: false, color: 0xffffff });
+    crowdDummy.position.set(0, -10, 0); crowdDummy.scale.setScalar(0.0001); crowdDummy.updateMatrix();
+    ballMesh.setMatrixAt(i, crowdDummy.matrix);
+    ballMesh.setColorAt(i, crowdColor.setHex(0xffffff));
+  }
+  let ballSeq = 0;
+  const ballStats = { active: 0, despawning: 0, spawnedTotal: 0, overflowStarted: 0, overflowFinished: 0 };
+
+  // ---- Fake roaches: body instanced + legs/antennae instanced ----
+  function mergeBoxes(parts) {
+    const geos = parts.map(([w, h, d, x, y, z, ry]) => {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      if (ry) geo.rotateY(ry);
+      geo.translate(x, y, z);
+      return geo.toNonIndexed();
+    });
+    let total = 0;
+    for (const gg of geos) total += gg.attributes.position.count;
+    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+    let off = 0;
+    for (const gg of geos) {
+      pos.set(gg.attributes.position.array, off * 3);
+      nor.set(gg.attributes.normal.array, off * 3);
+      off += gg.attributes.position.count;
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    return out;
+  }
+  const roachBodyGeo = mergeBoxes([
+    [0.12, 0.05, 0.22, 0, 0.04, 0],
+    [0.09, 0.035, 0.07, 0, 0.045, 0.135],
+  ]);
+  const roachLegParts = [];
+  [-1, 1].forEach(s => {
+    [-0.06, 0, 0.06].forEach(lz => roachLegParts.push([0.08, 0.014, 0.018, s * 0.085, 0.02, lz]));
+    roachLegParts.push([0.012, 0.012, 0.13, s * 0.03, 0.055, 0.22, s * 0.35]);
+  });
+  const roachLegGeo = mergeBoxes(roachLegParts);
+  const roachBodyMesh = new THREE.InstancedMesh(roachBodyGeo, new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.34, metalness: 0.16 }), CROWD_SLOTS);
+  const roachLegMesh = new THREE.InstancedMesh(roachLegGeo, new THREE.MeshStandardMaterial({ color: 0x2c1409, flatShading: true, roughness: 0.55 }), CROWD_SLOTS);
+  roachBodyMesh.castShadow = true;
+  [roachBodyMesh, roachLegMesh].forEach(m => {
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.frustumCulled = false;
+    scene.add(m);
+  });
+  const ROACH_COLORS = [0x7a3b1c, 0x8c4722, 0x6a3018, 0x9a5228];
+  const roaches = [];
+  for (let i = 0; i < CROWD_SLOTS; i++) {
+    roaches.push({ used: false, despawn: -1, seq: 0, x: 0, z: 0, angle: 0, speed: 0, timer: 0, pause: false,
+      scale: 0, wig: Math.random() * 6.28, size: 1 });
+    crowdDummy.position.set(0, -10, 0); crowdDummy.scale.setScalar(0.0001); crowdDummy.rotation.set(0, 0, 0); crowdDummy.updateMatrix();
+    roachBodyMesh.setMatrixAt(i, crowdDummy.matrix);
+    roachLegMesh.setMatrixAt(i, crowdDummy.matrix);
+    roachBodyMesh.setColorAt(i, crowdColor.setHex(0x4b2412));
+  }
+  let roachSeq = 0;
+  const roachStats = { active: 0, despawning: 0, spawnedTotal: 0, overflowStarted: 0, overflowFinished: 0 };
+  const crowdTarget = new THREE.Vector3(0, 0, 1.2);
+  let crowdTargetValid = false;
+  const floodFlags = { ball25: false, ball70: false, roach20: false, roach60: false };
+
+  function countActive(arr) { let n = 0; for (const o of arr) if (o.used && o.despawn < 0) n++; return n; }
+
+  function allocSlot(arr, maxActive, stats) {
+    // overflow: if already at cap, oldest active starts shrinking
+    if (countActive(arr) >= maxActive) {
+      let oldest = null;
+      for (const o of arr) if (o.used && o.despawn < 0 && (!oldest || o.seq < oldest.seq)) oldest = o;
+      if (oldest) { oldest.despawn = 0; stats.overflowStarted++; }
+    }
+    let slot = arr.findIndex(o => !o.used);
+    if (slot < 0) {
+      // pool exhausted: instantly retire the most-shrunk despawning one
+      let best = -1, bestT = -1;
+      arr.forEach((o, i) => { if (o.used && o.despawn > bestT) { bestT = o.despawn; best = i; } });
+      slot = best >= 0 ? best : 0;
+    }
+    return slot;
+  }
+
+  function floorPointFromPointer(out) {
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects([floorMesh, rugMesh]);
+    if (hits.length) { out.set(hits[0].point.x, 0, hits[0].point.z); }
+    else { out.set(pointerNdc.x * 1.4, 0, 1.2); }
+    out.x = clamp(out.x, -3.2, 3.2);
+    out.z = clamp(out.z, -2.1, 2.8);
+    return out;
+  }
+
+  function spawnCrinkleBall(at) {
+    ensureAudio();
+    playSfx('crinkle');
+    const slot = allocSlot(balls, MAX_BALLS, ballStats);
+    const b = balls[slot];
+    const tx = at ? at.x : (Math.random() - 0.5) * 1.6;
+    const tz = at ? at.z : 0.3 + Math.random() * 1.2;
+    b.used = true; b.despawn = -1; b.seq = ++ballSeq; b.sleep = false;
+    b.x = tx + (Math.random() - 0.5) * 0.12; b.z = clamp(tz + 0.55 + Math.random() * 0.2, -1.0, 1.95); b.y = 1.5 + Math.random() * 0.3;
+    b.vx = (tx - b.x) * 1.5 + (Math.random() - 0.5) * 0.5;
+    b.vz = (tz - b.z) * 2.2;
+    b.vy = 0.4;
+    b.rx = Math.random() * 3; b.ry = Math.random() * 3; b.rz = Math.random() * 3;
+    b.r = BALL_R * (0.9 + Math.random() * 0.2);
+    b.scale = 1;
+    b.color = BALL_COLORS[ballSeq % BALL_COLORS.length];
+    ballMesh.setColorAt(slot, crowdColor.setHex(b.color));
+    ballMesh.instanceColor.needsUpdate = true;
+    ballStats.spawnedTotal++;
+    state.mood = clamp(state.mood + 2, 0, 100);
+    applyComboBonus('crinkle');
+    const n = countActive(balls);
+    if (n >= 70 && !floodFlags.ball70) { floodFlags.ball70 = true; sayCategory('ball_flood'); }
+    else if (n >= 25 && n < 70 && !floodFlags.ball25) { floodFlags.ball25 = true; sayCategory('ball_flood'); }
+    else sayCategory('crinkle_ball');
+    updateCrowdBadges();
+    renderHud();
+  }
+
+  function spawnFakeRoach(at) {
+    ensureAudio();
+    playSfx('switch');
+    const slot = allocSlot(roaches, MAX_ROACHES, roachStats);
+    const r = roaches[slot];
+    r.used = true; r.despawn = -1; r.seq = ++roachSeq;
+    r.x = clamp((at ? at.x : (Math.random() - 0.5) * 1.6) + (Math.random() - 0.5) * 0.2, -1.9, 1.9);
+    r.z = clamp((at ? at.z : 1.2) + (Math.random() - 0.5) * 0.2, -1.0, 1.9);
+    r.angle = Math.random() * Math.PI * 2;
+    r.speed = 0.9 + Math.random() * 0.9;
+    r.timer = 0.2 + Math.random() * 0.6;
+    r.pause = false;
+    r.scale = 1;
+    r.size = 0.95 + Math.random() * 0.2;
+    roachBodyMesh.setColorAt(slot, crowdColor.setHex(ROACH_COLORS[roachSeq % ROACH_COLORS.length]));
+    roachBodyMesh.instanceColor.needsUpdate = true;
+    roachStats.spawnedTotal++;
+    state.irritation = clamp(state.irritation + 3, 0, 100);
+    applyComboBonus('roach');
+    const n = countActive(roaches);
+    if (n >= 60 && !floodFlags.roach60) { floodFlags.roach60 = true; sayCategory('roach_flood', 'shocked'); }
+    else if (n >= 20 && n < 60 && !floodFlags.roach20) { floodFlags.roach20 = true; sayCategory('roach_flood'); }
+    else sayCategory('fake_roach');
+    updateCrowdBadges();
+    renderHud();
+  }
+
+  function nearestCrowd(arr, out) {
+    let best = null, bd = 1e9;
+    for (const o of arr) {
+      if (!o.used || o.despawn >= 0) continue;
+      const d = Math.hypot(o.x - catRoot.position.x, o.z - catRoot.position.z);
+      if (d < bd) { bd = d; best = o; }
+    }
+    if (!best) return false;
+    out.set(best.x, best.y !== undefined && arr === balls ? best.y : 0.05, best.z);
+    return true;
+  }
+
+  const ROOM_B = { minX: -3.8, maxX: 3.8, minZ: -2.4, maxZ: 3.2 };
+  const BALL_FURN = [
+    { x: -1.55, z: 1.15, r: 0.54 },
+    { x: -2.22, z: -1.32, r: 0.55 },
+    { x: -2.32, z: 0.42, r: 0.52 },
+    { x: 2.38, z: -1.05, r: 0.58 },
+    { x: -1.72, z: -3.45, r: 1.05 },
+    { x: 1.98, z: -3.15, r: 0.95 },
+    { x: 0.18, z: -3.12, r: 1.20 },
+  ];
+
+  function updateBalls(dt) {
+    const n = balls.length;
+    // integrate
+    for (let i = 0; i < n; i++) {
+      const b = balls[i];
+      if (!b.used) continue;
+      if (b.despawn >= 0) {
+        b.despawn += dt;
+        b.scale = Math.max(0, 1 - b.despawn / DESPAWN_TIME);
+        if (b.despawn >= DESPAWN_TIME) { b.used = false; b.scale = 0; ballStats.overflowFinished++; continue; }
+      }
+      if (b.sleep) continue;
+      b.vy -= 7.2 * dt;
+      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      // floor
+      if (b.y < b.r + 0.02) {
+        b.y = b.r + 0.02;
+        if (b.vy < 0) b.vy = -b.vy * 0.42;
+        b.vx *= 0.86; b.vz *= 0.86;
+        if (Math.abs(b.vy) < 0.35) b.vy = 0;
+      }
+      // walls
+      if (b.x < ROOM_B.minX + b.r) { b.x = ROOM_B.minX + b.r; b.vx = Math.abs(b.vx) * 0.5; }
+      if (b.x > ROOM_B.maxX - b.r) { b.x = ROOM_B.maxX - b.r; b.vx = -Math.abs(b.vx) * 0.5; }
+      if (b.z < ROOM_B.minZ + b.r) { b.z = ROOM_B.minZ + b.r; b.vz = Math.abs(b.vz) * 0.5; }
+      if (b.z > ROOM_B.maxZ - b.r) { b.z = ROOM_B.maxZ - b.r; b.vz = -Math.abs(b.vz) * 0.5; }
+      // light furniture avoidance (only when low)
+      if (b.y < 0.6) {
+        for (const f of BALL_FURN) {
+          const dx = b.x - f.x, dz = b.z - f.z, d = Math.hypot(dx, dz), rr = f.r + b.r;
+          if (d < rr && d > 1e-4) {
+            b.x = f.x + dx / d * rr; b.z = f.z + dz / d * rr;
+            const vn = (b.vx * dx + b.vz * dz) / d;
+            if (vn < 0) { b.vx -= 1.4 * vn * dx / d; b.vz -= 1.4 * vn * dz / d; }
+          }
+        }
+      }
+      b.rx += b.vz * dt * 6; b.rz -= b.vx * dt * 6;
+    }
+    // ball-to-ball separation (2 relaxation passes) -> piles & spreads
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < n; i++) {
+        const a = balls[i];
+        if (!a.used) continue;
+        for (let j = i + 1; j < n; j++) {
+          const c = balls[j];
+          if (!c.used) continue;
+          let dx = c.x - a.x, dy = c.y - a.y, dz = c.z - a.z;
+          const rr = (a.r + c.r) * 0.98;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 >= rr * rr) continue;
+          let d = Math.sqrt(d2);
+          if (d < 1e-4) { dx = (Math.random() - 0.5) * 0.01; dy = 0.01; dz = (Math.random() - 0.5) * 0.01; d = Math.hypot(dx, dy, dz); }
+          const push = (rr - d) / d * 0.5;
+          const px = dx * push, py = dy * push, pz = dz * push;
+          a.x -= px; a.z -= pz; c.x += px; c.z += pz;
+          // vertical stacking only when one is clearly above the other
+          if (Math.abs(dy) > rr * 0.35) { a.y -= py * 0.6; c.y += py * 0.6; }
+          a.sleep = false; c.sleep = false;
+          // damp relative velocity slightly
+          a.vx *= 0.96; a.vz *= 0.96; c.vx *= 0.96; c.vz *= 0.96;
+        }
+      }
+    }
+    // cat kicks nearby balls when moving / swatting
+    const catMoving = ai.moving || ai.swat > 0;
+    let active = 0, desp = 0;
+    for (let i = 0; i < n; i++) {
+      const b = balls[i];
+      if (!b.used) {
+        crowdDummy.position.set(0, -10, 0); crowdDummy.scale.setScalar(0.0001); crowdDummy.rotation.set(0, 0, 0);
+        crowdDummy.updateMatrix();
+        ballMesh.setMatrixAt(i, crowdDummy.matrix);
+        continue;
+      }
+      if (b.despawn < 0) active++; else desp++;
+      if (state.location === 'rug' || true) {
+        const dx = b.x - catRoot.position.x, dz = b.z - catRoot.position.z;
+        const d = Math.hypot(dx, dz);
+        if (d < 0.42 && b.y < 0.4 && catMoving) {
+          const k = (0.42 - d) / 0.42;
+          const nx = d > 1e-3 ? dx / d : 1, nz = d > 1e-3 ? dz / d : 0;
+          b.vx += nx * k * 9 * dt * 6; b.vz += nz * k * 9 * dt * 6; b.vy += k * 1.2 * dt * 6;
+          b.sleep = false;
+        }
+      }
+      const sp = Math.hypot(b.vx, b.vy, b.vz);
+      if (sp < 0.08 && b.y <= b.r + 0.03) { b.sleep = true; b.vx = b.vy = b.vz = 0; }
+      if (b.y < b.r + 0.02) b.y = b.r + 0.02;
+      const s = b.r * b.scale * (b.despawn >= 0 ? (1 + 0.25 * Math.sin(b.despawn * 30)) : 1);
+      crowdDummy.position.set(b.x, b.y, b.z);
+      crowdDummy.rotation.set(b.rx, b.ry, b.rz);
+      crowdDummy.scale.setScalar(Math.max(0.0001, s));
+      crowdDummy.updateMatrix();
+      ballMesh.setMatrixAt(i, crowdDummy.matrix);
+    }
+    ballMesh.instanceMatrix.needsUpdate = true;
+    if (active !== ballStats.active) { ballStats.active = active; updateCrowdBadges(); }
+    ballStats.despawning = desp;
+    if (active < 25) floodFlags.ball25 = false;
+    if (active < 70) floodFlags.ball70 = false;
+  }
+
+  function updateRoaches(dt, t) {
+    let active = 0, desp = 0;
+    for (let i = 0; i < roaches.length; i++) {
+      const r = roaches[i];
+      if (!r.used) {
+        crowdDummy.position.set(0, -10, 0); crowdDummy.scale.setScalar(0.0001); crowdDummy.rotation.set(0, 0, 0);
+        crowdDummy.updateMatrix();
+        roachBodyMesh.setMatrixAt(i, crowdDummy.matrix);
+        roachLegMesh.setMatrixAt(i, crowdDummy.matrix);
+        continue;
+      }
+      if (r.despawn >= 0) {
+        r.despawn += dt;
+        r.scale = Math.max(0, 1 - r.despawn / DESPAWN_TIME);
+        if (r.despawn >= DESPAWN_TIME) {
+          r.used = false; roachStats.overflowFinished++;
+          crowdDummy.position.set(0, -10, 0); crowdDummy.scale.setScalar(0.0001); crowdDummy.updateMatrix();
+          roachBodyMesh.setMatrixAt(i, crowdDummy.matrix);
+          roachLegMesh.setMatrixAt(i, crowdDummy.matrix);
+          continue;
+        }
+        desp++;
+      } else active++;
+      r.timer -= dt;
+      if (r.timer <= 0) {
+        r.pause = !r.pause;
+        r.timer = r.pause ? 0.15 + Math.random() * 0.5 : 0.35 + Math.random() * 0.9;
+        if (!r.pause) { r.angle += (Math.random() - 0.5) * 2.2; r.speed = 0.8 + Math.random() * 1.3; }
+      }
+      if (!r.pause) {
+        r.angle += Math.sin(t * 11 + r.wig) * 1.8 * dt;
+        const sp = r.speed * (1 + 0.35 * Math.sin(t * 17 + r.wig));
+        r.x += Math.sin(r.angle) * sp * dt;
+        r.z += Math.cos(r.angle) * sp * dt;
+      }
+      if (r.x < ROOM_B.minX + 0.1) { r.x = ROOM_B.minX + 0.1; r.angle = -r.angle + (Math.random() - 0.5) * 0.6; }
+      if (r.x > ROOM_B.maxX - 0.1) { r.x = ROOM_B.maxX - 0.1; r.angle = -r.angle + (Math.random() - 0.5) * 0.6; }
+      if (r.z < ROOM_B.minZ + 0.1) { r.z = ROOM_B.minZ + 0.1; r.angle = Math.PI - r.angle + (Math.random() - 0.5) * 0.6; }
+      if (r.z > ROOM_B.maxZ - 0.1) { r.z = ROOM_B.maxZ - 0.1; r.angle = Math.PI - r.angle + (Math.random() - 0.5) * 0.6; }
+      for (const f of BALL_FURN) {
+        const dx = r.x - f.x, dz = r.z - f.z, d = Math.hypot(dx, dz);
+        if (d < f.r + 0.06 && d > 1e-4) {
+          r.x = f.x + dx / d * (f.r + 0.06); r.z = f.z + dz / d * (f.r + 0.06);
+          r.angle += Math.PI * (0.6 + Math.random() * 0.5);
+        }
+      }
+      for (let j = i + 1; j < roaches.length; j++) {
+        const o = roaches[j];
+        if (!o.used) continue;
+        const dx = o.x - r.x, dz = o.z - r.z;
+        const d = Math.hypot(dx, dz), rr = 0.17 * (r.size + o.size) * 0.5;
+        if (d < rr) {
+          const push = (rr - (d || 0.001)) * 0.5;
+          const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+          r.x -= nx * push; r.z -= nz * push; o.x += nx * push; o.z += nz * push;
+        }
+      }
+      // cat scares nearby roaches into a dash
+      const cdx = r.x - catRoot.position.x, cdz = r.z - catRoot.position.z;
+      if (ai.moving && Math.hypot(cdx, cdz) < 0.45) { r.pause = false; r.angle = Math.atan2(cdx, cdz); r.speed = 2.0; }
+      const wig = Math.sin(t * 28 + r.wig) * (r.pause ? 0.02 : 0.09);
+      const s = r.size * r.scale;
+      crowdDummy.position.set(r.x, 0.03, r.z);
+      crowdDummy.rotation.set(0, r.angle + wig, 0);
+      crowdDummy.scale.setScalar(Math.max(0.0001, s));
+      crowdDummy.updateMatrix();
+      roachBodyMesh.setMatrixAt(i, crowdDummy.matrix);
+      roachLegMesh.setMatrixAt(i, crowdDummy.matrix);
+    }
+    roachBodyMesh.instanceMatrix.needsUpdate = true;
+    roachLegMesh.instanceMatrix.needsUpdate = true;
+    if (active !== roachStats.active) { roachStats.active = active; updateCrowdBadges(); }
+    roachStats.despawning = desp;
+    if (active < 20) floodFlags.roach20 = false;
+    if (active < 60) floodFlags.roach60 = false;
+  }
+
+  function updateCrowdBadges() {
+    const bb = document.querySelector('.slot-btn[data-id="crinkle"]');
+    const rb = document.querySelector('.slot-btn[data-id="roach"]');
+    [[bb, ballStats.active], [rb, roachStats.active]].forEach(([btn, n]) => {
+      if (!btn) return;
+      let badge = btn.querySelector('.count-badge');
+      if (n <= 0) { if (badge) badge.remove(); return; }
+      if (!badge) { badge = document.createElement('span'); badge.className = 'count-badge'; btn.appendChild(badge); }
+      badge.textContent = n + '/100';
+    });
+  }
+
+  // D. First-person Voxel Hand holding Snack
+  const feedHand = new THREE.Group();
+  feedHand.visible = false;
+  scene.add(feedHand);
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xd6a682 });
+  const sleeveMat = new THREE.MeshLambertMaterial({ color: 0x3f4c3d });
+  const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.85), sleeveMat);
+  armMesh.position.set(0.08, -0.05, 0.55);
+  feedHand.add(armMesh);
+  const palmMesh = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.16, 0.24), skinMat);
+  palmMesh.position.set(0, 0, 0.08);
+  feedHand.add(palmMesh);
+  const snackItemSlot = new THREE.Group();
+  snackItemSlot.position.set(-0.04, 0.08, -0.14);
+  feedHand.add(snackItemSlot);
+  const feedAnim = { active: false, t: 0 };
+
+  function setHandSnackMesh(snackId) {
+    while (snackItemSlot.children.length) snackItemSlot.remove(snackItemSlot.children[0]);
+    if (snackId === 'churu') {
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.06, 0.34), new THREE.MeshLambertMaterial({ color: 0xe68d35 }));
+      const paste = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.08), new THREE.MeshLambertMaterial({ color: 0xf4cf9b }));
+      paste.position.z = -0.20;
+      snackItemSlot.add(tube, paste);
+    } else if (snackId === 'tuna') {
+      const can = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.09, 8), new THREE.MeshLambertMaterial({ color: 0x9aa4ad, flatShading: true }));
+      const meat = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 0.02, 8), new THREE.MeshLambertMaterial({ color: 0xc97b5d }));
+      meat.position.y = 0.045;
+      snackItemSlot.add(can, meat);
+    } else if (snackId === 'freeze') {
+      for (let i = 0; i < 3; i++) {
+        const cube = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), new THREE.MeshLambertMaterial({ color: 0xe2d2ad }));
+        cube.position.set((i - 1) * 0.06, (i % 2) * 0.03, -i * 0.04);
+        snackItemSlot.add(cube);
+      }
+    } else if (snackId === 'catnip') {
+      const clump = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), new THREE.MeshLambertMaterial({ color: 0x4f8a42, flatShading: true }));
+      snackItemSlot.add(clump);
+    } else if (snackId === 'fish') {
+      const fish = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.08, 0.30), new THREE.MeshLambertMaterial({ color: 0x7d848d }));
+      snackItemSlot.add(fish);
+    } else {
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.24, 6), new THREE.MeshLambertMaterial({ color: 0x6b3214, flatShading: true }));
+      bottle.rotation.x = 0.5;
+      snackItemSlot.add(bottle);
+    }
+  }
+
+  // E. Retro Voxel Particles
+  const particles = [];
+  const particleGeo = new THREE.BoxGeometry(0.06, 0.06, 0.06);
+  function spawnParticles(pos, colorHex, count = 8) {
+    const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+    for (let i = 0; i < count; i++) {
+      const m = new THREE.Mesh(particleGeo, mat);
+      m.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.35, Math.random() * 0.25, (Math.random() - 0.5) * 0.35));
+      scene.add(m);
+      particles.push({
+        mesh: m,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 1.4, 1.0 + Math.random() * 1.2, (Math.random() - 0.5) * 1.2),
+        life: 0.75 + Math.random() * 0.35,
+      });
+    }
+  }
+
+
+  // ========================
+  // 7b. CAT LOCOMOTION & AI STATE MACHINE
+  // ========================
+  const ai = {
+    mode: 'idle_sit',
+    target: new THREE.Vector3(),
+    hasTarget: false,
+    speed: 0,
+    phase: 0,
+    moving: false,
+    sitBlend: 1,
+    roamTimer: 3.5,
+    interestUntil: 0,
+    interest: new THREE.Vector3(),
+    pendingDest: null,   // 'box' | 'tree' after hopping down
+    travelDest: null,    // 'box' | 'tree' walking toward
+    snackUntil: 0,
+    swat: 0,
+    swatCd: 0,
+    recoil: 0,
+    lastWandMove: -1e9,
+    lastWandSpeed: 0,
+    pounce: 0,
+  };
+  const APPROACH = {
+    box: new THREE.Vector3(-1.55, 0.026, 1.88),
+    tree: new THREE.Vector3(-2.32, 0.026, 1.15),
+  };
+  const OBSTACLES = [
+    { x: -1.55, z: 1.15, r: 0.64 },
+    { x: -2.22, z: -1.32, r: 0.62 },
+    { x: -2.32, z: 0.42, r: 0.60 },
+    { x: 2.38, z: -1.05, r: 0.66 },
+    { x: 1.58, z: 0.85, r: 0.30 },
+    { x: 1.92, z: 1.55, r: 0.32 },
+    { x: -1.72, z: -3.45, r: 1.10 },
+    { x: 1.98, z: -3.15, r: 1.05 },
+    { x: 0.18, z: -3.12, r: 1.25 },
+  ];
+  const WALK = { minX: -2.4, maxX: 2.4, minZ: -1.8, maxZ: 2.35 };
+
+  function isWalkable(x, z, ignore) {
+    if (x < WALK.minX || x > WALK.maxX || z < WALK.minZ || z > WALK.maxZ) return false;
+    for (const o of OBSTACLES) {
+      if (ignore && Math.hypot(o.x - ignore.x, o.z - ignore.z) < 0.01) continue;
+      if (Math.hypot(x - o.x, z - o.z) < o.r) return false;
+    }
+    return true;
+  }
+
+  function clampWalkable(v, ignore) {
+    v.x = clamp(v.x, WALK.minX, WALK.maxX);
+    v.z = clamp(v.z, WALK.minZ, WALK.maxZ);
+    for (let iter = 0; iter < 4; iter++) {
+      for (const o of OBSTACLES) {
+        if (ignore && Math.hypot(o.x - ignore.x, o.z - ignore.z) < 0.01) continue;
+        const dx = v.x - o.x, dz = v.z - o.z;
+        const d = Math.hypot(dx, dz);
+        if (d < o.r) {
+          const push = (o.r - d) + 0.01;
+          if (d < 1e-4) { v.x += push; } else { v.x += dx / d * push; v.z += dz / d * push; }
+        }
+      }
+    }
+    v.x = clamp(v.x, WALK.minX, WALK.maxX);
+    v.z = clamp(v.z, WALK.minZ, WALK.maxZ);
+    return v;
+  }
+
+  function randomWalkPoint() {
+    for (let i = 0; i < 30; i++) {
+      const x = WALK.minX + Math.random() * (WALK.maxX - WALK.minX);
+      const z = WALK.minZ + Math.random() * (WALK.maxZ - WALK.minZ);
+      if (isWalkable(x, z) && Math.hypot(x - catRoot.position.x, z - catRoot.position.z) > 0.7) return new THREE.Vector3(x, 0.025, z);
+    }
+    return new THREE.Vector3(0.1, 0.025, 1.2);
+  }
+
+  function setTarget(v, ignore) {
+    ai.target.copy(v);
+    ai.target.y = 0.025;
+    clampWalkable(ai.target, ignore);
+    ai.hasTarget = true;
+  }
+
+  function faceToward(x, z, dt, rate = 7) {
+    const dx = x - catRoot.position.x, dz = z - catRoot.position.z;
+    if (Math.hypot(dx, dz) < 0.05) return;
+    const yaw = Math.atan2(dx, dz);
+    let diff = yaw - catRoot.rotation.y;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    catRoot.rotation.y += diff * Math.min(1, dt * rate);
+    catRoot.rotation.y = clamp(catRoot.rotation.y, -0.30, 0.30);
+  }
+
+  function stepToward(dt, speed, stopDist) {
+    if (!ai.hasTarget) return true;
+    const dx = ai.target.x - catRoot.position.x;
+    const dz = ai.target.z - catRoot.position.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= stopDist) { ai.speed = 0; return true; }
+    faceToward(ai.target.x, ai.target.z, dt, 8);
+    const step = Math.min(dist - stopDist, speed * dt);
+    const nx = catRoot.position.x + dx / dist * step;
+    const nz = catRoot.position.z + dz / dist * step;
+    const p = new THREE.Vector3(nx, 0, nz);
+    const before = p.clone();
+    clampWalkable(p, ai.travelDest ? APPROACH[ai.travelDest] && OBSTACLES.find(o => Math.hypot(o.x - LOCATIONS[ai.travelDest].x, o.z - LOCATIONS[ai.travelDest].z) < 0.05) : null);
+    catRoot.position.x = p.x;
+    catRoot.position.z = p.z;
+    ai.moving = true;
+    ai.speed = speed;
+    ai.phase += dt * (speed > 1.2 ? 13 : 8.5);
+    return false;
+  }
+
+  function startHop(locKey) {
+    jumpAnim.active = true;
+    jumpAnim.t = 0;
+    jumpAnim.from.copy(catRoot.position);
+    jumpAnim.to.copy(LOCATIONS[locKey]);
+    jumpAnim.dest = locKey;
+    state.location = locKey;
+    ai.hasTarget = false;
+    ai.travelDest = null;
+    playSfx('hop');
+  }
+
+  function requestVisit(dest) {
+    // dest: 'box' | 'tree' | 'rug'
+    if (jumpAnim.active) return;
+    if (dest === 'rug' || state.location === dest) {
+      if (state.location !== 'rug') {
+        const from = state.location;
+        jumpAnim.active = true;
+        jumpAnim.t = 0;
+        jumpAnim.from.copy(catRoot.position);
+        jumpAnim.to.copy(APPROACH[from]);
+        jumpAnim.dest = 'rug';
+        state.location = 'rug';
+        ai.mode = 'roaming';
+        playSfx('hop');
+      }
+      return;
+    }
+    if (state.location !== 'rug') {
+      // hop down first, then walk to the other spot
+      const from = state.location;
+      jumpAnim.active = true;
+      jumpAnim.t = 0;
+      jumpAnim.from.copy(catRoot.position);
+      jumpAnim.to.copy(APPROACH[from]);
+      jumpAnim.dest = 'rug';
+      state.location = 'rug';
+      ai.pendingDest = dest;
+      playSfx('hop');
+      return;
+    }
+    ai.travelDest = dest;
+    ai.mode = 'travel_' + dest;
+    setTarget(APPROACH[dest], { x: LOCATIONS[dest].x, z: LOCATIONS[dest].z });
+  }
+
+  const crowdChasePos = new THREE.Vector3();
+  function updateCatAI(dt, t) {
+    ai.moving = false;
+    const now = performance.now();
+    if (jumpAnim.active) return;
+    if (state.location !== 'rug') {
+      ai.mode = state.location === 'box' ? 'in_box' : 'on_tree';
+      // face the player
+      faceToward(catRoot.position.x * 0.5, catRoot.position.z + 4, dt, 2.5);
+      return;
+    }
+    if (ai.pendingDest) {
+      const d = ai.pendingDest; ai.pendingDest = null;
+      requestVisit(d);
+      return;
+    }
+
+    const wandOn = wandGroup.visible;
+    const wandBusy = wandOn && (now - ai.lastWandMove < 1400);
+    const laserOn = laserDot.visible && state.laserActive;
+    const laserFloor = laserOn && laserDot.position.y < 0.35;
+
+    if (ai.travelDest) {
+      const dest = ai.travelDest;
+      const arrived = stepToward(dt, 1.25, 0.26);
+      if (arrived) {
+        ai.travelDest = null;
+        startHop(dest);
+      }
+      return;
+    }
+
+    if (now < ai.snackUntil) {
+      ai.mode = 'approaching_snack';
+      const snackSpot = new THREE.Vector3(catRoot.position.x, 0.026, 2.1);
+      if (!ai.hasTarget || ai.mode !== 'approaching_snack') setTarget(snackSpot);
+      setTarget(snackSpot);
+      stepToward(dt, 1.35, 0.1);
+      faceToward(0.6, 4.0, dt, 4);
+      return;
+    }
+
+    if (laserFloor) {
+      ai.mode = 'chasing_laser';
+      setTarget(laserDot.position);
+      const d = Math.hypot(laserDot.position.x - catRoot.position.x, laserDot.position.z - catRoot.position.z);
+      if (d > 0.32) {
+        stepToward(dt, 1.75, 0.22);
+      } else {
+        ai.speed = 0;
+        faceToward(laserDot.position.x, laserDot.position.z, dt, 10);
+        ai.swatCd -= dt;
+        if (ai.swatCd <= 0) { ai.swat = 1; ai.swatCd = 0.55 + Math.random() * 0.4; }
+      }
+      return;
+    }
+    if (laserOn) {
+      // dot on a wall: trot toward the wall base under it and stare up
+      ai.mode = 'chasing_laser';
+      faceToward(laserDot.position.x, laserDot.position.z, dt, 6);
+      return;
+    }
+
+    if ((ballStats.active > 0 || roachStats.active > 0) && nearestCrowd(ballStats.active > 0 ? balls : roaches, crowdChasePos)) {
+      ai.mode = 'chasing_prop';
+      const obj = crowdChasePos;
+      setTarget(obj);
+      const d = Math.hypot(obj.x - catRoot.position.x, obj.z - catRoot.position.z);
+      if (d > 0.42) stepToward(dt, 1.6, 0.34);
+      else {
+        faceToward(obj.x, obj.z, dt, 10);
+        ai.swatCd -= dt;
+        if (ai.swatCd <= 0) { ai.swat = 1; ai.pounce = 1; ai.swatCd = 0.7; }
+      }
+      return;
+    }
+
+    if (wandBusy) {
+      ai.mode = 'stalking_wand';
+      const fast = ai.lastWandSpeed > 3.6 || ai.recoil > 0;
+      const wp = wandGroup.position;
+      if (fast) {
+        // whipped like a windmill: recoil a step back and squint
+        ai.recoil = Math.max(0, ai.recoil - dt);
+        const away = new THREE.Vector3(catRoot.position.x - (wp.x - catRoot.position.x) * 0.4, 0.025, catRoot.position.z - 0.35);
+        setTarget(away);
+        stepToward(dt, 0.9, 0.05);
+        faceToward(wp.x, wp.z, dt, 6);
+      } else {
+        const d = Math.hypot(wp.x - catRoot.position.x, wp.z - catRoot.position.z);
+        setTarget(wp);
+        if (d > 0.85) stepToward(dt, 1.05, 0.75);
+        else {
+          faceToward(wp.x, wp.z, dt, 8);
+          ai.swatCd -= dt;
+          if (d < 1.25 && ai.swatCd <= 0 && ai.lastWandSpeed > 0.25) { ai.swat = 1; ai.swatCd = 0.8 + Math.random() * 0.5; }
+        }
+      }
+      return;
+    }
+
+    // Autonomous roaming
+    if (ai.mode === 'roaming' && ai.hasTarget) {
+      const arrived = stepToward(dt, 0.85, 0.08);
+      if (arrived) {
+        ai.mode = 'idle_sit';
+        ai.hasTarget = false;
+        ai.roamTimer = 4 + Math.random() * 4;
+        ai.interestUntil = now + 1800 + Math.random() * 1500;
+        const spots = [new THREE.Vector3(0, 1.2, 6), boxGroup.position, tvGroup.position, bowlGroup.position, deskGroup.position];
+        ai.interest.copy(spots[Math.floor(Math.random() * spots.length)]);
+      }
+      return;
+    }
+    ai.mode = 'idle_sit';
+    if (now < ai.interestUntil) faceToward(ai.interest.x, ai.interest.z, dt, 2.5);
+    else faceToward(catRoot.position.x + (0 - catRoot.position.x) * 0.3, catRoot.position.z + 5, dt, 1.5);
+    ai.roamTimer -= dt;
+    if (ai.roamTimer <= 0) {
+      ai.mode = 'roaming';
+      setTarget(randomWalkPoint());
+    }
+  }
+
+  // Jump animation state
+  const jumpAnim = { active: false, t: 0, from: new THREE.Vector3(), to: new THREE.Vector3(), dest: 'rug' };
+  function hopCatTo(locKey) {
+    if (state.location === locKey && !jumpAnim.active) return;
+    jumpAnim.active = true;
+    jumpAnim.t = 0;
+    jumpAnim.from.copy(catRoot.position);
+    jumpAnim.to.copy(LOCATIONS[locKey]);
+    state.location = locKey;
+    playSfx('hop');
+  }
+
+  // ========================
+  // 8. DIALOGUE, EXPRESSION & HUD ENGINE
+  // ========================
+  const moodSegsEl = document.getElementById('moodSegs');
+  const hungerSegsEl = document.getElementById('hungerSegs');
+  const exprBadgeEl = document.getElementById('exprBadge');
+  const subTextEl = document.getElementById('subText');
+  const muteBtnEl = document.getElementById('muteBtn');
+
+  function setExpression(exprKey) {
+    if (!faceTextures[exprKey]) return;
+    state.expr = exprKey;
+    faceMat.map = faceTextures[exprKey];
+    faceMat.emissiveMap = faceTextures[exprKey];
+    faceMat.needsUpdate = true;
+    state.headPop = 1.0;
+    exprBadgeEl.textContent = EXPR_META[exprKey].cn;
+  }
+
+  // --- Reading-time lock & cooldown ---
+  // continuous toy chatter: cannot overwrite until typing finished + digest (lock >= 4.2s from line start)
+  // discrete clicks (snacks/props/overfed/laser_rage/pet_annoyed): short 1.5s guard, then queued until current line finishes typing
+  // idle chatter: every 18-26s and only when no subtitle is showing
+  const speech = {
+    startAt: -1e9, lockUntil: 0, discreteUntil: 0, typingEndAt: 0,
+    fadeAt: 1e18, hideAt: 1e18, showing: true, pending: null, linesSpoken: 0,
+  };
+  const subtitleBoxEl = document.querySelector('.subtitle-box');
+  if (subtitleBoxEl) subtitleBoxEl.style.transition = 'opacity 0.6s ease';
+
+  function armSpeechTimers(text, expr, now) {
+    const rate = (EXPR_META[expr]?.rate || 55) / 1000;
+    const typingMs = text.length * rate * 1000;
+    const digestMs = clamp(2600 + text.length * 45, 2600, 3500);
+    speech.startAt = now;
+    speech.typingEndAt = now + typingMs;
+    speech.lockUntil = Math.max(now + typingMs + digestMs, now + 4200);
+    speech.discreteUntil = now + 1500;
+    speech.fadeAt = now + typingMs + 4500;
+    speech.hideAt = speech.fadeAt + 650;
+    speech.showing = true;
+    speech.linesSpoken++;
+    if (subtitleBoxEl) subtitleBoxEl.style.opacity = '1';
+  }
+
+  function sayCategory(cat, overrideExpr = null, priority = 'discrete') {
+    const now = performance.now();
+    if (priority === 'continuous') {
+      if (now < speech.lockUntil) return null;
+    } else if (priority === 'idle') {
+      if (speech.showing || now < speech.lockUntil) { state.idleTimer = 2.5; return null; }
+    } else {
+      const typing = state.subtitleIdx < state.subtitleFull.length;
+      if (now < speech.discreteUntil || (typing && now < speech.typingEndAt + 200)) {
+        speech.pending = { cat, overrideExpr };
+        return null;
+      }
+    }
+    speech.pending = null;
+    const line = pickLine(cat);
+    const expr = overrideExpr || line.expr;
+    setExpression(expr);
+    state.subtitleFull = line.text;
+    state.subtitleShown = '';
+    state.subtitleIdx = 0;
+    state.subtitleTimer = 0;
+    state.subtitleRate = (EXPR_META[expr]?.rate || 55) / 1000;
+    state.idleTimer = 18 + Math.random() * 8;
+    armSpeechTimers(line.text, expr, now);
+    subTextEl.textContent = '';
+    if (expr === 'yell' || expr === 'shocked') {
+      state.shakeTime = 0.25;
+      state.shakeAmp = expr === 'yell' ? 0.045 : 0.025;
+    }
+    return line;
+  }
+
+  function renderHud() {
+    const moodFilled = Math.round((state.mood / 100) * 8);
+    const hungerFilled = Math.round((state.hunger / 100) * 8);
+    moodSegsEl.innerHTML = '';
+    hungerSegsEl.innerHTML = '';
+    for (let i = 0; i < 8; i++) {
+      const s1 = document.createElement('span');
+      s1.className = 'seg amber' + (i < moodFilled ? ' on' : '');
+      moodSegsEl.appendChild(s1);
+      const s2 = document.createElement('span');
+      s2.className = 'seg green' + (i < hungerFilled ? ' on' : '');
+      hungerSegsEl.appendChild(s2);
+    }
+  }
+
+  function applyComboBonus(toolId) {
+    const now = performance.now();
+    if (state.lastToolUsed && state.lastToolUsed !== toolId && (now - state.lastComboTime) < 6000) {
+      state.mood = clamp(state.mood + 3, 0, 100);
+    }
+    state.lastToolUsed = toolId;
+    state.lastComboTime = now;
+  }
+
+  // ========================
+  // 9. GAMEPLAY ACTIONS
+  // ========================
+  const SNACK_CFG = {
+    churu:  { cat: 'snack_churu',  mood: 12, hunger: 16, irr: -15, color: 0xf0a642 },
+    tuna:   { cat: 'snack_tuna',   mood: 16, hunger: 28, irr: -20, color: 0xe68466 },
+    freeze: { cat: 'snack_freeze', mood: 9,  hunger: 14, irr: -8,  color: 0xe8d9b4 },
+    catnip: { cat: 'snack_catnip', mood: 22, hunger: 4,  irr: -35, color: 0x6cd458, bypassFull: true },
+    fish:   { cat: 'snack_fish',   mood: -6, hunger: 15, irr: 18,  color: 0x9aa4b0 },
+    tea:    { cat: 'snack_tea',    mood: 10, hunger: 18, irr: -5,  color: 0x9c5522 },
+  };
+
+  function feedSnack(snackId) {
+    const cfg = SNACK_CFG[snackId];
+    if (!cfg) return;
+    ensureAudio();
+    setHandSnackMesh(snackId);
+    feedHand.visible = true;
+    feedAnim.active = true;
+    feedAnim.t = 0;
+    if (state.location === 'rug') { ai.snackUntil = performance.now() + 2600; ai.travelDest = null; }
+    else { state.headPop = 1.0; }
+
+    if (state.hunger >= 90 && !cfg.bypassFull) {
+      state.irritation = clamp(state.irritation + 12, 0, 100);
+      sayCategory('overfed');
+      spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 1.0, 0.25)), 0x999999, 6);
+      renderHud();
+      return;
+    }
+
+    playSfx('eat');
+    state.mood = clamp(state.mood + cfg.mood, 0, 100);
+    state.hunger = clamp(state.hunger + cfg.hunger, 0, 100);
+    state.irritation = clamp(state.irritation + cfg.irr, 0, 100);
+    applyComboBonus('snack_' + snackId);
+    if (snackId === 'catnip') state.catnipTrip = 4.2;
+    sayCategory(cfg.cat);
+    spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 0.95, 0.3)), cfg.color, 10);
+    renderHud();
+  }
+
+  let bowlShake = 0;
+  let bagRustle = 0;
+
+  function triggerProp(propId) {
+    ensureAudio();
+    applyComboBonus('prop_' + propId);
+    if (propId === 'box') {
+      requestVisit(state.location === 'box' ? 'rug' : 'box');
+      state.mood = clamp(state.mood + 8, 0, 100);
+      state.irritation = clamp(state.irritation - 10, 0, 100);
+      sayCategory('prop_box');
+    } else if (propId === 'tree') {
+      requestVisit(state.location === 'tree' ? 'rug' : 'tree');
+      state.mood = clamp(state.mood + 9, 0, 100);
+      state.irritation = clamp(state.irritation - 8, 0, 100);
+      sayCategory('prop_tree');
+    } else if (propId === 'tv') {
+      state.tvOn = !state.tvOn;
+      playSfx('switch');
+      tvLight.intensity = state.tvOn ? 2.4 : 0.0;
+      tvScreenMat.color.setHex(state.tvOn ? 0xffffff : 0x222629);
+      updateTvAudio();
+      state.mood = clamp(state.mood + 3, 0, 100);
+      state.irritation = clamp(state.irritation + 4, 0, 100);
+      sayCategory('prop_tv');
+    } else if (propId === 'lamp') {
+      state.lampOn = !state.lampOn;
+      playSfx('switch');
+      lampLight.intensity = state.lampOn ? 2.8 : 0.0;
+      keyLight.intensity = state.lampOn ? 1.05 : 0.76;
+      hemiLight.intensity = state.lampOn ? 0.42 : 0.30;
+      lampBulbMat.color.setHex(state.lampOn ? 0xfff3d4 : 0x5c4f40);
+      state.mood = clamp(state.mood + 2, 0, 100);
+      state.irritation = clamp(state.irritation + 5, 0, 100);
+      sayCategory('prop_lamp');
+    } else if (propId === 'bag') {
+      playSfx('crinkle');
+      bagRustle = 0.7;
+      state.mood = clamp(state.mood - 4, 0, 100);
+      state.irritation = clamp(state.irritation + 22, 0, 100);
+      sayCategory('prop_bag', 'shocked');
+      spawnParticles(bagGroup.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 0xe8e5dc, 8);
+    } else if (propId === 'bowl') {
+      playSfx('clang');
+      bowlShake = 0.6;
+      state.mood = clamp(state.mood - 6, 0, 100);
+      state.irritation = clamp(state.irritation + 25, 0, 100);
+      sayCategory('prop_bowl');
+      spawnParticles(bowlGroup.position.clone().add(new THREE.Vector3(0, 0.25, 0)), 0xcbd4de, 7);
+    }
+    renderHud();
+  }
+
+  function triggerPet() {
+    ensureAudio();
+    const now = performance.now();
+    if (now - state.lastPetTime < 2600) state.petStreak++;
+    else state.petStreak = 1;
+    state.lastPetTime = now;
+
+    const annoyed = state.petStreak >= 3 || state.irritation >= 50 || state.mood <= 25;
+    if (annoyed) {
+      state.mood = clamp(state.mood - 5, 0, 100);
+      state.irritation = clamp(state.irritation + 18, 0, 100);
+      sayCategory('pet_annoyed');
+      spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 1.15, 0.2)), 0xe04838, 8);
+    } else {
+      state.mood = clamp(state.mood + 7, 0, 100);
+      state.irritation = clamp(state.irritation - 8, 0, 100);
+      applyComboBonus('pet');
+      sayCategory('pet_good', null, 'continuous');
+      spawnParticles(catRoot.position.clone().add(new THREE.Vector3(0, 1.15, 0.2)), 0xf2ba49, 8);
+    }
+    renderHud();
+  }
+
+  // ========================
+  // 10. POINTER & RAYCAST INTERACTION
+  // ========================
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2(0, 0);
+  const wandTarget = new THREE.Vector3(1.25, 1.85, 1.6);
+  let prevPointer = { x: 0, y: 0, t: 0 };
+  let wandEnergy = 0;
+  let lastWandSpeak = 0;
+  let pointerDown = false;
+
+  function getNdc(ev) {
+    const r = canvas.getBoundingClientRect();
+    const cx = ev.touches ? ev.touches[0].clientX : ev.clientX;
+    const cy = ev.touches ? ev.touches[0].clientY : ev.clientY;
+    return {
+      x: ((cx - r.left) / r.width) * 2 - 1,
+      y: -((cy - r.top) / r.height) * 2 + 1,
+    };
+  }
+
+  function onPointerMove(ev) {
+    const ndc = getNdc(ev);
+    pointerNdc.set(ndc.x, ndc.y);
+    const now = performance.now();
+    const dt = Math.max(8, now - prevPointer.t);
+    const dist = Math.hypot(ndc.x - prevPointer.x, ndc.y - prevPointer.y);
+    const speed = (dist / dt) * 1000;
+    prevPointer = { x: ndc.x, y: ndc.y, t: now };
+
+    if (state.activeTab === 'toys' && state.activeToy === 'wand') {
+      wandTarget.set(clamp(ndc.x * 3.6, -3.8, 3.8), clamp(1.35 + ndc.y * 0.9, 0.7, 2.4), 2.2);
+      if (dist > 0.004) { ai.lastWandMove = now; ai.lastWandSpeed = speed; }
+      if (speed > 3.6) ai.recoil = 0.8;
+      if (pointerDown || dist > 0.015) {
+        wandEnergy = Math.min(10, wandEnergy + speed * 0.14);
+        if (now - lastWandSpeak > 1550) {
+          if (speed > 3.6 || wandEnergy > 5.8) {
+            lastWandSpeak = now;
+            wandEnergy = 0;
+            playSfx('whoosh');
+            state.mood = clamp(state.mood - 4, 0, 100);
+            state.hunger = clamp(state.hunger - 1, 0, 100);
+            state.irritation = clamp(state.irritation + 28, 0, 100);
+            sayCategory('wand_fast', null, 'continuous');
+            renderHud();
+          } else if (pointerDown && dist > 0.04) {
+            lastWandSpeak = now;
+            state.mood = clamp(state.mood + 6, 0, 100);
+            state.hunger = clamp(state.hunger - 1, 0, 100);
+            state.irritation = clamp(state.irritation - 2, 0, 100);
+            applyComboBonus('wand');
+            sayCategory('wand_normal', null, 'continuous');
+            renderHud();
+          }
+        }
+      }
+    }
+
+    if (spam.active && pointerDown) floorPointFromPointer(spam.point);
+
+    if (state.activeTab === 'toys' && state.activeToy === 'laser') {
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects([floorMesh, rugMesh, backWall, leftWall, rightWall]);
+      if (hits.length) {
+        laserDot.visible = true;
+        laserDot.position.copy(hits[0].point).addScaledVector(hits[0].face.normal, 0.02);
+        laserLight.position.copy(laserDot.position);
+        laserLight.intensity = 1.6;
+        state.laserActive = true;
+      }
+    }
+  }
+
+  function onPointerDown(ev) {
+    ensureAudio();
+    pointerDown = true;
+    const ndc = getNdc(ev);
+    pointerNdc.set(ndc.x, ndc.y);
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    // Crowd toys: click anywhere in the room throws one toward that spot; hold to spam
+    if (state.activeTab === 'toys' && (state.activeToy === 'crinkle' || state.activeToy === 'roach')) {
+      floorPointFromPointer(spam.point);
+      spam.active = true;
+      spam.kind = state.activeToy;
+      spam.timer = 0;
+      spam.sinceDown = 0;
+      if (state.activeToy === 'crinkle') spawnCrinkleBall(spam.point);
+      else spawnFakeRoach(spam.point);
+      return;
+    }
+
+    // Check direct click on cat
+    const catHits = raycaster.intersectObject(catRoot, true);
+    if (catHits.length && (state.activeToy === 'pet' || state.activeTab !== 'toys')) {
+      triggerPet();
+      return;
+    }
+
+    // Check direct click on room props
+    const propHits = raycaster.intersectObjects(clickableProps, true);
+    if (propHits.length && state.activeToy !== 'laser' && state.activeToy !== 'wand') {
+      let obj = propHits[0].object;
+      while (obj && !obj.userData.propId) obj = obj.parent;
+      if (obj && obj.userData.propId === 'fireplace') {
+        room.toggleFireplace();
+        playSfx('switch');
+        sayCategory('prop_tv');
+        return;
+      }
+      if (obj && obj.userData.propId === 'xmastree') {
+        room.toggleXmasTree();
+        playSfx('switch');
+        sayCategory('prop_tree');
+        return;
+      }
+      if (obj && obj.userData.propId) {
+        triggerProp(obj.userData.propId);
+        return;
+      }
+    }
+
+    if (state.activeTab === 'toys') {
+      if (state.activeToy === 'crinkle') spawnCrinkleBall();
+      else if (state.activeToy === 'roach') spawnFakeRoach();
+      else if (state.activeToy === 'pet') triggerPet();
+      else if (state.activeToy === 'laser') {
+        onPointerMove(ev);
+        if (performance.now() - state.lastActionTime > 1200) {
+          state.lastActionTime = performance.now();
+          state.mood = clamp(state.mood + 4, 0, 100);
+          sayCategory('laser_chase', null, 'continuous');
+          renderHud();
+        }
+      } else if (state.activeToy === 'wand') {
+        onPointerMove(ev);
+        if (performance.now() - lastWandSpeak > 950) {
+          lastWandSpeak = performance.now();
+          playSfx('whoosh');
+          state.mood = clamp(state.mood + 6, 0, 100);
+          applyComboBonus('wand');
+          sayCategory('wand_normal', null, 'continuous');
+          renderHud();
+        }
+      }
+    }
+  }
+
+  function onPointerUp() { pointerDown = false; spam.active = false; }
+
+  // Hold-to-spam: while holding on the canvas with 响纸球 / 假蟑螂 selected, fire one every ~85ms
+  const spam = { active: false, kind: '', timer: 0, sinceDown: 0, point: new THREE.Vector3() };
+  function updateSpam(dt) {
+    if (!spam.active || !pointerDown) return;
+    if (state.activeTab !== 'toys' || state.activeToy !== spam.kind) { spam.active = false; return; }
+    spam.sinceDown += dt;
+    if (spam.sinceDown < 0.28) return; // short hold threshold so a normal click stays a single throw
+    spam.timer += dt;
+    while (spam.timer >= 0.085) {
+      spam.timer -= 0.085;
+      floorPointFromPointer(spam.point);
+      if (spam.kind === 'crinkle') spawnCrinkleBall(spam.point);
+      else spawnFakeRoach(spam.point);
+    }
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+
+  // ========================
+  // 11. HOTBAR UI WIRING
+  // ========================
+  const ITEMS = {
+    toys: [
+      { id: 'wand',    label: '逗猫棒', icon: '🪶' },
+      { id: 'laser',   label: '激光笔', icon: '🔴' },
+      { id: 'crinkle', label: '响纸球', icon: '🪩' },
+      { id: 'roach',   label: '假蟑螂', icon: '🪳' },
+      { id: 'pet',     label: '徒手撸', icon: '✋' },
+    ],
+    snacks: [
+      { id: 'churu',  label: '猫条',   icon: '🥖' },
+      { id: 'tuna',   label: '金枪鱼', icon: '🥫' },
+      { id: 'freeze', label: '冻干鸡', icon: '🧊' },
+      { id: 'catnip', label: '猫薄荷', icon: '🌿' },
+      { id: 'fish',   label: '小鱼干', icon: '🐟' },
+      { id: 'tea',    label: '红茶粮', icon: '🧋' },
+    ],
+    props: [
+      { id: 'box',  label: '纸箱',   icon: '📦' },
+      { id: 'tv',   label: 'CRT电视', icon: '📺' },
+      { id: 'lamp', label: '台灯',   icon: '💡' },
+      { id: 'tree', label: '猫爬架', icon: '🪵' },
+      { id: 'bag',  label: '塑料袋', icon: '🛍️' },
+      { id: 'bowl', label: '敲铁盆', icon: '🥣' },
+    ],
+  };
+
+  const hotbarEl = document.getElementById('hotbar');
+  const tabBtns = document.querySelectorAll('.tab-btn');
+
+  function updateToolVisibility() {
+    wandGroup.visible = (state.activeTab === 'toys' && state.activeToy === 'wand');
+    if (!(state.activeTab === 'toys' && state.activeToy === 'laser')) {
+      laserDot.visible = false;
+      laserLight.intensity = 0;
+      state.laserActive = false;
+      state.laserHoldTime = 0;
+    }
+  }
+
+  function renderHotbar() {
+    hotbarEl.innerHTML = '';
+    const list = ITEMS[state.activeTab] || [];
+    for (const item of list) {
+      const btn = document.createElement('button');
+      btn.className = 'slot-btn';
+      btn.dataset.id = item.id;
+      if (state.activeTab === 'toys' && state.activeToy === item.id) btn.classList.add('active');
+      if (state.activeTab === 'props') {
+        if ((item.id === 'tv' && state.tvOn) || (item.id === 'lamp' && state.lampOn) ||
+            (item.id === 'box' && state.location === 'box') || (item.id === 'tree' && state.location === 'tree')) {
+          btn.classList.add('active');
+        }
+      }
+      btn.innerHTML = `<span class="ico">${item.icon}</span><span class="lbl">${item.label}</span>`;
+      if (item.id === 'crinkle' || item.id === 'roach') btn.style.position = 'relative';
+      btn.addEventListener('click', () => {
+        ensureAudio();
+        if (state.activeTab === 'toys') {
+          state.activeToy = item.id;
+          updateToolVisibility();
+          renderHotbar();
+          if (item.id === 'crinkle') spawnCrinkleBall();
+          else if (item.id === 'roach') spawnFakeRoach();
+          else if (item.id === 'pet') triggerPet();
+        } else if (state.activeTab === 'snacks') {
+          feedSnack(item.id);
+        } else if (state.activeTab === 'props') {
+          triggerProp(item.id);
+          renderHotbar();
+        }
+      });
+      hotbarEl.appendChild(btn);
+    }
+    updateCrowdBadges();
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.activeTab = btn.dataset.tab;
+      tabBtns.forEach(b => b.classList.toggle('active', b === btn));
+      updateToolVisibility();
+      renderHotbar();
+    });
+  });
+
+  muteBtnEl.addEventListener('click', () => {
+    state.muted = !state.muted;
+    muteBtnEl.textContent = state.muted ? '🔇' : '🔊';
+    updateTvAudio();
+  });
+
+  // ========================
+  // 12. MAIN ANIMATION LOOP
+  // ========================
+  let lastT = performance.now();
+  let moodDecayAcc = 0, hungerDecayAcc = 0, irrDecayAcc = 0;
+  let tvFrameAcc = 0;
+
+
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    const t = now * 0.001;
+
+    // 1. Decay timers
+    const moodInterval = (state.location === 'box' || state.location === 'tree') ? 10 : 5;
+    moodDecayAcc += dt;
+    if (moodDecayAcc >= moodInterval) {
+      moodDecayAcc = 0;
+      state.mood = clamp(state.mood - (state.hunger <= 25 ? 2 : 1), 0, 100);
+      renderHud();
+    }
+    hungerDecayAcc += dt;
+    if (hungerDecayAcc >= 4) {
+      hungerDecayAcc = 0;
+      state.hunger = clamp(state.hunger - 1, 0, 100);
+      renderHud();
+    }
+    irrDecayAcc += dt;
+    if (irrDecayAcc >= 2) {
+      irrDecayAcc = 0;
+      state.irritation = clamp(state.irritation - 3, 0, 100);
+    }
+    wandEnergy = Math.max(0, wandEnergy - dt * 2.2);
+
+    // 2. Laser hold rage check
+    if (state.laserActive && laserDot.visible) {
+      state.laserHoldTime += dt;
+      state.irritation = clamp(state.irritation + dt * 8, 0, 100);
+      if (state.laserHoldTime > 3.6) {
+        state.laserHoldTime = 0;
+        state.mood = clamp(state.mood - 6, 0, 100);
+        sayCategory('laser_rage');
+        renderHud();
+      }
+    }
+
+    // 3. Idle dialogue timer
+    state.idleTimer -= dt;
+    if (state.idleTimer <= 0) {
+      if (state.hunger <= 25) sayCategory('hungry', null, 'idle');
+      else if (state.mood <= 30 || state.irritation >= 60) sayCategory('idle_grumpy', null, 'idle');
+      else if (state.mood >= 75) sayCategory('idle_happy', null, 'idle');
+      else sayCategory('idle_neutral', null, 'idle');
+    }
+
+    // 3b. Pending discrete line fires once the guard passed and current line finished typing
+    if (speech.pending) {
+      const nw = performance.now();
+      if (nw >= speech.discreteUntil && state.subtitleIdx >= state.subtitleFull.length) {
+        const p = speech.pending; speech.pending = null;
+        sayCategory(p.cat, p.overrideExpr, 'discrete');
+      }
+    }
+    // 3c. Subtitle hold ~4.5s after typing, then gentle fade
+    {
+      const nw = performance.now();
+      if (speech.showing && nw > speech.fadeAt && subtitleBoxEl) {
+        subtitleBoxEl.style.opacity = String(clamp(1 - (nw - speech.fadeAt) / 650, 0, 1));
+        if (nw > speech.hideAt) speech.showing = false;
+      }
+    }
+
+    // 4. Subtitle typewriter + Animalese audio
+    if (state.subtitleIdx < state.subtitleFull.length) {
+      state.subtitleTimer += dt;
+      while (state.subtitleTimer >= state.subtitleRate && state.subtitleIdx < state.subtitleFull.length) {
+        state.subtitleTimer -= state.subtitleRate;
+        const ch = state.subtitleFull[state.subtitleIdx++];
+        state.subtitleShown += ch;
+        subTextEl.textContent = state.subtitleShown;
+        playAnimaleseSyllable(ch, state.expr);
+      }
+    }
+
+    // 5. Cat animations (AI locomotion, leg swing, breathing, tail sway, jump, head tracking & pop)
+    updateCatAI(dt, t);
+    const walking = ai.moving && !jumpAnim.active;
+    ai.sitBlend += ((walking ? 0 : 1) - ai.sitBlend) * Math.min(1, dt * 6);
+    const stride = walking ? 1 : 0;
+    const sw = Math.sin(ai.phase);
+    legs.fl.rotation.x = sw * 0.62 * stride;
+    legs.br.rotation.x = sw * 0.62 * stride;
+    legs.fr.rotation.x = -sw * 0.62 * stride;
+    legs.bl.rotation.x = -sw * 0.62 * stride;
+    // swat / pounce with front paws
+    if (ai.swat > 0) {
+      ai.swat = Math.max(0, ai.swat - dt * 3.2);
+      const lift = Math.sin(ai.swat * Math.PI);
+      legs.fl.rotation.x = -1.25 * lift;
+      legs.fr.rotation.x = -0.9 * lift;
+    }
+    // sitting: tuck back legs, lower haunches slightly
+    legs.bl.rotation.x += ai.sitBlend * 0.55 * (walking ? 0 : 1);
+    legs.br.rotation.x += ai.sitBlend * 0.55;
+    const bounce = walking ? Math.abs(Math.cos(ai.phase)) * 0.035 : Math.sin(t * 2.6) * 0.012;
+    const pounceY = ai.pounce > 0 ? Math.sin(ai.pounce * Math.PI) * 0.22 : 0;
+    if (ai.pounce > 0) ai.pounce = Math.max(0, ai.pounce - dt * 2.8);
+    bodyGroup.position.y = bounce + pounceY - ai.sitBlend * 0.05;
+    bodyGroup.rotation.z = walking ? Math.sin(ai.phase) * 0.05 : 0;
+    bodyGroup.rotation.x = ai.sitBlend * 0.06 - (ai.recoil > 0 ? 0.12 : 0);
+    bodyGroup.scale.y = 1.0 + Math.sin(t * 2.6) * 0.018;
+    const tailSpeed = state.irritation > 45 ? 7.5 : 2.2;
+    tailPivot.rotation.y = Math.sin(t * tailSpeed) * (state.irritation > 45 ? 0.55 : 0.28);
+
+    if (jumpAnim.active) {
+      jumpAnim.t = Math.min(1, jumpAnim.t + dt * 2.6);
+      const u = jumpAnim.t;
+      catRoot.position.lerpVectors(jumpAnim.from, jumpAnim.to, u);
+      catRoot.position.y += Math.sin(u * Math.PI) * 0.72;
+      if (jumpAnim.t >= 1) {
+        jumpAnim.active = false;
+        catRoot.position.copy(jumpAnim.to);
+        if (jumpAnim.dest === 'rug') { ai.mode = 'idle_sit'; ai.roamTimer = 3 + Math.random() * 3; }
+      }
+      faceToward(jumpAnim.to.x, jumpAnim.to.z + 0.001, dt, 4);
+    }
+
+    // Head look target
+    let lookTarget = new THREE.Vector3(0, 1.35, 3.6);
+    if (wandGroup.visible) lookTarget.copy(wandGroup.position);
+    else if (laserDot.visible) lookTarget.copy(laserDot.position);
+    else if ((ballStats.active > 0 || roachStats.active > 0) && nearestCrowd(ballStats.active > 0 ? balls : roaches, crowdChasePos)) lookTarget.copy(crowdChasePos);
+
+    const headWorld = new THREE.Vector3();
+    headGroup.getWorldPosition(headWorld);
+    const wdx = lookTarget.x - headWorld.x;
+    const dy = lookTarget.y - headWorld.y;
+    const wdz = lookTarget.z - headWorld.z;
+    const cyw = Math.cos(-catRoot.rotation.y), syw = Math.sin(-catRoot.rotation.y);
+    const dx = wdx * cyw + wdz * syw;
+    const dz = Math.max(0.35, -wdx * syw + wdz * cyw);
+    const targetYaw = clamp(Math.atan2(dx, dz) * 0.35, -0.28, 0.28);
+    const targetPitch = clamp(-Math.atan2(dy, Math.hypot(dx, dz)) * 0.5, -0.22, 0.10);
+    headGroup.rotation.y += (targetYaw - headGroup.rotation.y) * Math.min(1, dt * 8);
+    headGroup.rotation.x += (targetPitch - headGroup.rotation.x) * Math.min(1, dt * 8);
+    headGroup.rotation.z = Math.sin(t * 1.7) * 0.035;
+
+    if (state.headPop > 0) {
+      state.headPop = Math.max(0, state.headPop - dt * 5.5);
+      const s = 0.36 * (1.0 + Math.sin(state.headPop * Math.PI) * 0.11);
+      headGroup.scale.set(s, s * (1.0 - Math.sin(state.headPop * Math.PI) * 0.06), s);
+    } else {
+      headGroup.scale.setScalar(0.36);
+    }
+
+    // 6. Feather wand spring motion
+    if (wandGroup.visible) {
+      wandGroup.position.lerp(wandTarget, Math.min(1, dt * 11));
+      featherGroup.rotation.z = Math.sin(t * 6.5) * 0.18 + (wandTarget.x - wandGroup.position.x) * 0.8;
+    }
+
+    // 7. First-person feeding hand animation
+    if (feedAnim.active) {
+      feedAnim.t += dt * 1.45;
+      const p = feedAnim.t;
+      const mouth = new THREE.Vector3(0.30, 0.80, 0.78).applyAxisAngle(new THREE.Vector3(0, 1, 0), catRoot.rotation.y).add(catRoot.position);
+      const start = new THREE.Vector3(1.25, 0.25, 4.6);
+      feedHand.rotation.set(0.12, 0.42, 0.08);
+      if (p < 0.45) {
+        feedHand.position.lerpVectors(start, mouth, p / 0.45);
+      } else if (p < 1.35) {
+        feedHand.position.copy(mouth);
+        feedHand.position.y += Math.sin(p * 18) * 0.025;
+      } else if (p < 1.85) {
+        feedHand.position.lerpVectors(mouth, start, (p - 1.35) / 0.5);
+      } else {
+        feedAnim.active = false;
+        feedHand.visible = false;
+      }
+    }
+
+    // 8. Crinkle ball & fake roach crowds (instanced)
+    updateBalls(dt);
+    updateRoaches(dt, t);
+    updateSpam(dt);
+
+    // 9. Prop secondary motion & CRT static
+    if (bowlShake > 0) {
+      bowlShake = Math.max(0, bowlShake - dt);
+      bowlGroup.rotation.z = Math.sin(t * 50) * bowlShake * 0.35;
+    } else bowlGroup.rotation.z = 0;
+
+    if (bagRustle > 0) {
+      bagRustle = Math.max(0, bagRustle - dt);
+      bagGroup.position.y = 0.02 + Math.abs(Math.sin(t * 36)) * bagRustle * 0.22;
+      bagGroup.rotation.z = Math.sin(t * 42) * bagRustle * 0.3;
+    } else { bagGroup.position.y = 0.02; bagGroup.rotation.z = 0; }
+
+    if (state.tvOn) {
+      tvFrameAcc += dt;
+      if (tvFrameAcc > 0.07) { tvFrameAcc = 0; drawTvStatic(); }
+    }
+
+    // 10. Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life -= dt;
+      p.vel.y -= 3.2 * dt;
+      p.mesh.position.addScaledVector(p.vel, dt);
+      p.mesh.scale.setScalar(Math.max(0.01, p.life));
+      if (p.life <= 0) {
+        scene.remove(p.mesh);
+        particles.splice(i, 1);
+      }
+    }
+
+    // Christmas room live animations (fire, embers, candles, tree lights, snow, dust motes, steam)
+    room.updateRoom(t, dt, state);
+
+    // 11. Cinema 9:16 medium shot + subtle handheld sway + gentle follow of the cat
+    camFollow.x += (catRoot.position.x * 0.20 - camFollow.x) * Math.min(1, dt * 1.1);
+    camFollow.z += ((catRoot.position.z - 0.3) * 0.12 - camFollow.z) * Math.min(1, dt * 1.1);
+    let camX = 0.0 + Math.sin(t * 0.47) * 0.045 + Math.sin(t * 1.31 + 1.2) * 0.018 + Math.sin(t * 3.7) * 0.005;
+    let camY = 2.28 + Math.cos(t * 0.39) * 0.04 + Math.sin(t * 1.13 + 0.4) * 0.014 + Math.sin(t * 4.1) * 0.004;
+    let camZ = 7.95 + Math.sin(t * 0.31 + 2.0) * 0.05;
+    if (state.shakeTime > 0) {
+      state.shakeTime = Math.max(0, state.shakeTime - dt);
+      camX += (Math.random() - 0.5) * state.shakeAmp * 2;
+      camY += (Math.random() - 0.5) * state.shakeAmp * 2;
+    }
+    if (state.catnipTrip > 0) {
+      state.catnipTrip = Math.max(0, state.catnipTrip - dt);
+      camera.fov = BASE_FOV + Math.sin(t * 6) * 4.0;
+      camera.updateProjectionMatrix();
+      hemiLight.color.setHSL((t * 0.25) % 1, 0.55, 0.75);
+    } else if (camera.fov !== BASE_FOV) {
+      camera.fov = BASE_FOV;
+      camera.updateProjectionMatrix();
+      hemiLight.color.setHex(0xffe1b8);
+    }
+    camera.position.set(camX, camY, camZ);
+    camera.lookAt(camFollow.x, 1.44 + Math.sin(t * 0.53) * 0.014, -1.6 + camFollow.z);
+    camera.rotateZ(Math.sin(t * 0.43 + 0.7) * 0.009 + Math.sin(t * 1.27) * 0.003);
+
+    renderer.render(scene, camera);
+  }
+
+  // Initial state: classic opening wand line!
+  renderHud();
+  renderHotbar();
+  updateToolVisibility();
+  setExpression('squint');
+  state.subtitleFull = '那逗猫棒甩的和大风车一样，真就不把我当人了呗';
+  state.subtitleShown = state.subtitleFull;
+  state.subtitleIdx = state.subtitleFull.length;
+  subTextEl.textContent = state.subtitleFull;
+  armSpeechTimers(state.subtitleFull, 'squint', performance.now());
+  speech.fadeAt = speech.typingEndAt + 4500;
+  speech.hideAt = speech.fadeAt + 650;
+  state.idleTimer = 18 + Math.random() * 8;
+
+  // Expose test/debug API
+  window.__GAME_DEBUG__ = {
+    totalDialogueLines: Object.values(DIALOGUE).reduce((n, p) => n + p.lines.length, 0),
+    uniqueDialogueLines: new Set(Object.values(DIALOGUE).flatMap(p => p.lines.map(l => l.text))).size,
+    perPool: Object.fromEntries(Object.entries(DIALOGUE).map(([k, p]) => [k, p.lines.length])),
+    flagshipLines: Object.values(DIALOGUE).reduce((n, p) => n + p.lines.filter(l => l.flagship).length, 0),
+  };
+  window.__CAT_SIM__ = {
+    debugDialogue: () => ({ ...window.__GAME_DEBUG__ }),
+    getState: () => ({ ...state, aiMode: ai.mode, catX: catRoot.position.x, catZ: catRoot.position.z, catY: catRoot.position.y, linesSpoken: speech.linesSpoken, subtitle: state.subtitleFull, speechShowing: speech.showing, pending: speech.pending ? speech.pending.cat : null }),
+    getCamera: () => ({ pos: camera.position.toArray(), fov: camera.fov }),
+    setExpression,
+    sayCategory,
+    feedSnack,
+    triggerProp,
+    triggerPet,
+    spawnCrinkleBall,
+    spawnFakeRoach,
+    getCrowd: () => ({
+      balls: countActive(balls), roaches: countActive(roaches),
+      ballsDespawning: balls.filter(b => b.used && b.despawn >= 0).length,
+      roachesDespawning: roaches.filter(r => r.used && r.despawn >= 0).length,
+      ballStats: { ...ballStats }, roachStats: { ...roachStats },
+      ballDespawnScales: balls.filter(b => b.used && b.despawn >= 0).map(b => +b.scale.toFixed(2)),
+      drawCalls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+    }),
+    throwBallAt: (x, z) => spawnCrinkleBall({ x, z }),
+    throwRoachAt: (x, z) => spawnFakeRoach({ x, z }),
+    selectTab: (tab) => {
+      state.activeTab = tab;
+      tabBtns.forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+      updateToolVisibility();
+      renderHotbar();
+    },
+    finishSubtitle: () => {
+      state.subtitleShown = state.subtitleFull;
+      state.subtitleIdx = state.subtitleFull.length;
+      subTextEl.textContent = state.subtitleFull;
+    },
+  };
+
+  requestAnimationFrame(animate);
+})();

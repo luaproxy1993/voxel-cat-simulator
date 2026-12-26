@@ -3,6 +3,7 @@ import fs from 'fs';
 const threeCode = fs.readFileSync('/workspace/stickball-demo/vendor/three.min.js', 'utf8');
 const dialogueJson = fs.readFileSync('/workspace/cat-sim-demo/dialogue-packed.json', 'utf8');
 const xmasRoomJs = fs.readFileSync('/workspace/cat-sim-demo/xmas_room.js', 'utf8');
+const xmasBgmJs = fs.readFileSync('/workspace/cat-sim-demo/xmas_bgm.js', 'utf8');
 const gameJs = fs.readFileSync('/workspace/cat-sim-demo/game.js', 'utf8');
 
 function b64Png(p) {
@@ -119,6 +120,17 @@ const html = `<!DOCTYPE html>
   }
   .mute-btn:hover { border-color: rgba(255, 212, 122, 0.7); }
   .mute-btn:active { transform: scale(0.94); }
+  #bgmBtn.off { opacity: 0.55; }
+  .bgm-toast {
+    position: absolute; right: 12px; top: 56px; z-index: 7; pointer-events: none;
+    opacity: 0; transform: translateY(-4px);
+    background: rgba(26, 16, 11, 0.74);
+    border: 1px solid rgba(232, 188, 112, 0.4);
+    border-radius: 999px; padding: 4px 10px;
+    font-size: 11.5px; font-weight: 700; color: #ffe5a3;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  .bgm-toast.show { opacity: 1; transform: translateY(0); }
   .trick-btn {
     background: rgba(26, 16, 11, 0.68);
     backdrop-filter: blur(10px);
@@ -244,6 +256,7 @@ const html = `<!DOCTYPE html>
 <body>
   <div class="viewport">
     <canvas id="glCanvas"></canvas>
+    <div class="bgm-toast" id="bgmToast">🎵 平安夜</div>
     <div class="pan-tip" id="panTip">← 左右滑动环视客厅 →</div>
     <button class="recenter-btn" id="recenterBtn">回中</button>
 
@@ -261,6 +274,7 @@ const html = `<!DOCTYPE html>
       <div class="hud-right">
         <button class="trick-btn" id="trickBtn" title="让猫表演小动作">🤸 后空翻</button>
         <div class="expr-badge" id="exprBadge">嫌弃眯眼</div>
+        <button class="mute-btn" id="bgmBtn" title="切换圣诞音乐">🎵</button>
         <button class="mute-btn" id="muteBtn" title="开关声音">🔊</button>
       </div>
     </div>
@@ -281,6 +295,7 @@ const html = `<!DOCTYPE html>
     window.__DIALOGUE_PACK__ = ${dialogueJson};
     window.__TEXTURES_B64__ = ${JSON.stringify(texturesB64)};
   <\/script>
+  <script>${xmasBgmJs}<\/script>
   <script>${xmasRoomJs}<\/script>
   <script>${gameJs}<\/script>
 </body>

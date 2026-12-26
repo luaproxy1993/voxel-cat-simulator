@@ -1769,7 +1769,7 @@
       let obj = propHits[0].object;
       while (obj && !obj.userData.propId) obj = obj.parent;
       if (obj && obj.userData.propId === 'fireplace') {
-        room.toggleFireplace();
+        fireIsOn = room.toggleFireplace();
         playSfx('switch');
         sayCategory('prop_tv');
         return;
@@ -1853,7 +1853,7 @@
       let obj = propHits[0].object;
       while (obj && !obj.userData.propId) obj = obj.parent;
       if (obj && obj.userData.propId === 'fireplace') {
-        room.toggleFireplace();
+        fireIsOn = room.toggleFireplace();
         playSfx('switch');
         sayCategory('prop_tv');
         return;
@@ -2044,7 +2044,46 @@
     state.muted = !state.muted;
     muteBtnEl.textContent = state.muted ? '🔇' : '🔊';
     updateTvAudio();
+    if (!state.muted) bgm.start();
+    bgm.update();
   });
+
+  // ========================
+  // COZY CHRISTMAS BGM (synthesized, no external files)
+  // ========================
+  let fireIsOn = true;
+  const bgm = window.createXmasBgm({
+    getCtx: () => {
+      if (!audioCtx) {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        audioCtx = new Ctx();
+      }
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    },
+    isMuted: () => state.muted,
+    isSpeaking: () => state.subtitleIdx < state.subtitleFull.length,
+    isFireOn: () => fireIsOn,
+  });
+  const bgmBtn = document.getElementById('bgmBtn');
+  const bgmToast = document.getElementById('bgmToast');
+  let bgmToastTimer = 0;
+  function showBgmToast(text) {
+    if (!bgmToast) return;
+    bgmToast.textContent = text;
+    bgmToast.classList.add('show');
+    clearTimeout(bgmToastTimer);
+    bgmToastTimer = setTimeout(() => bgmToast.classList.remove('show'), 1800);
+  }
+  bgm.setTrackListener(() => showBgmToast(bgm.label()));
+  if (bgmBtn) bgmBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showBgmToast(bgm.cycle());
+    bgmBtn.classList.toggle('off', bgm.label().includes('已关'));
+  });
+  const unlockBgm = () => { bgm.start(); };
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(ev => window.addEventListener(ev, unlockBgm, { passive: true }));
 
   // ========================
   // 12. MAIN ANIMATION LOOP
@@ -2462,6 +2501,8 @@
     camera.lookAt(lookX, 1.44 + Math.sin(t * 0.53) * 0.014, lookZ);
     camera.rotateZ(Math.sin(t * 0.43 + 0.7) * 0.009 + Math.sin(t * 1.27) * 0.003);
 
+    bgm.update();
+
     renderer.render(scene, camera);
   }
 
@@ -2481,6 +2522,7 @@
 
   // Expose test/debug API
   window.__GAME_DEBUG__ = {
+    get bgmState() { return bgm.debug(); },
     triggerTrick: (name) => triggerTrick(name || 'backflip'),
     setPan: (rad) => { pan.angle = clamp(+rad || 0, -PAN_LIMIT, PAN_LIMIT); pan.vel = 0; return pan.angle; },
     getPan: () => pan.angle,

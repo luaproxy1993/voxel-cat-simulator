@@ -23,16 +23,16 @@
   const EXPR_META = {
     squint:  { cn: '嫌弃眯眼', wave: 'sawtooth', baseFreq: 215, jitter: 26, rate: 56, filter: 1500 },
     yell:    { cn: '暴躁咆哮', wave: 'square',   baseFreq: 395, jitter: 75, rate: 36, filter: 2400 },
-    bliss:   { cn: '吃爽升天', wave: 'sine',     baseFreq: 290, jitter: 55, rate: 70, filter: 1800 },
+    bliss:   { cn: '吃爽眯笑', wave: 'sine',     baseFreq: 290, jitter: 55, rate: 70, filter: 1800 },
     deadpan: { cn: '死鱼眼',   wave: 'triangle', baseFreq: 155, jitter: 10, rate: 64, filter: 950  },
     smirk:   { cn: '邪魅歪嘴', wave: 'sawtooth', baseFreq: 265, jitter: 48, rate: 48, filter: 1750 },
     shocked: { cn: '瞳孔地震', wave: 'square',   baseFreq: 460, jitter: 95, rate: 40, filter: 2600 },
     crying:  { cn: '委屈破防', wave: 'sine',     baseFreq: 240, jitter: 30, rate: 62, filter: 1400 },
-    derp:    { cn: '斗鸡眼吐舌', wave: 'triangle', baseFreq: 310, jitter: 70, rate: 58, filter: 1900 },
+    derp:    { cn: '斗鸡绷不住', wave: 'triangle', baseFreq: 310, jitter: 70, rate: 58, filter: 1900 },
     sleepy:  { cn: '困成狗',   wave: 'sine',     baseFreq: 140, jitter: 12, rate: 78, filter: 900  },
-    catnip_high: { cn: '薄荷飞升', wave: 'sine', baseFreq: 340, jitter: 80, rate: 66, filter: 2100 },
-    love:    { cn: '心动星星眼', wave: 'sine',   baseFreq: 320, jitter: 40, rate: 68, filter: 2000 },
-    sweat:   { cn: '流汗无语', wave: 'triangle', baseFreq: 180, jitter: 18, rate: 60, filter: 1100 },
+    catnip_high: { cn: '薄荷飘了', wave: 'sine', baseFreq: 340, jitter: 80, rate: 66, filter: 2100 },
+    love:    { cn: '憨笑心动', wave: 'sine',   baseFreq: 320, jitter: 40, rate: 68, filter: 2000 },
+    sweat:   { cn: '鼓腮斜眼', wave: 'triangle', baseFreq: 180, jitter: 18, rate: 60, filter: 1100 },
   };
   const EXPR_CYCLE = ['deadpan', 'squint', 'yell', 'bliss', 'smirk', 'shocked', 'crying', 'derp', 'sleepy', 'catnip_high', 'love', 'sweat'];
   const POOL_EXPR = {
@@ -1431,8 +1431,7 @@
   const moodSprites = [];
   const moodTexCache = {};
   const MOOD_ICON = {
-    yell: '💢', sweat: '💦', love: '💖', bliss: '✨', sleepy: '💤',
-    shocked: '❓', crying: '💧', catnip_high: '✨', derp: '❓', smirk: '✨',
+    yell: '💢', shocked: '❓', crying: '💧', sleepy: '💤', love: '💖',
   };
   function moodTexture(icon) {
     if (moodTexCache[icon]) return moodTexCache[icon];
@@ -1518,22 +1517,22 @@
     return tex;
   }
   function spawnMoodIcon(exprKey) {
-    const icon = MOOD_ICON[exprKey];
-    if (!icon) return;
     for (let i = moodSprites.length - 1; i >= 0; i--) {
       scene.remove(moodSprites[i].spr);
       moodSprites[i].spr.material.dispose();
       moodSprites.splice(i, 1);
     }
+    const icon = MOOD_ICON[exprKey];
+    if (!icon) return;
     const mat = new THREE.SpriteMaterial({ map: moodTexture(icon), transparent: true, depthWrite: false, depthTest: false });
     const spr = new THREE.Sprite(mat);
-    spr.scale.set(0.52, 0.52, 1);
+    spr.scale.set(0.36, 0.36, 1);
     spr.renderOrder = 20;
     const hw = new THREE.Vector3();
     headGroup.getWorldPosition(hw);
-    spr.position.copy(hw).add(new THREE.Vector3(0.42 + Math.random() * 0.12, 0.46, 0.28));
+    spr.position.copy(hw).add(new THREE.Vector3(0.52 + Math.random() * 0.10, 0.50, 0.22));
     scene.add(spr);
-    moodSprites.push({ spr, life: 1.45, max: 1.45, vy: 0.36 });
+    moodSprites.push({ spr, life: 1.15, max: 1.15, vy: 0.32 });
   }
 
   function setExpression(exprKey, opts = {}) {
@@ -2570,7 +2569,7 @@
       m.spr.position.y += m.vy * dt;
       const k = clamp(m.life / m.max, 0, 1);
       m.spr.material.opacity = k > 0.45 ? 1 : k / 0.45;
-      const sc = 0.46 + (1 - k) * 0.12;
+      const sc = 0.32 + (1 - k) * 0.08;
       m.spr.scale.set(sc, sc, 1);
       if (m.life <= 0) {
         scene.remove(m.spr);
